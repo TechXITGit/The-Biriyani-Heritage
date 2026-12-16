@@ -10,6 +10,9 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Palette, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
+import { useAppTheme } from '@/store/dietStore';
+import { useBrandStore } from '@/store/brandStore';
+import { getBrandSearchPlaceholders } from '@/data/brandMenus';
 
 interface SearchBarProps {
   value?: string;
@@ -19,14 +22,6 @@ interface SearchBarProps {
   isClickableOnly?: boolean; // if true, clicking navigates to /search
 }
 
-const placeholders = [
-  'Search for Dum Biryani...',
-  'Search for Galauti Kebabs...',
-  'Search for Butter Chicken...',
-  'Search for Paneer Tikka...',
-  'Search your favourite royal dish...',
-];
-
 export const SearchBar: React.FC<SearchBarProps> = ({
   value,
   onChangeText,
@@ -35,8 +30,15 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   isClickableOnly = false,
 }) => {
   const router = useRouter();
+  const theme = useAppTheme();
+  const activeBrand = useBrandStore((s) => s.activeBrand);
+  const placeholders = getBrandSearchPlaceholders(activeBrand);
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    setPlaceholderIndex(0);
+  }, [activeBrand]);
 
   useEffect(() => {
     if (value && value.length > 0) return;
@@ -44,44 +46,57 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       setPlaceholderIndex((prev) => (prev + 1) % placeholders.length);
     }, 2800);
     return () => clearInterval(interval);
-  }, [value]);
+  }, [value, placeholders.length]);
 
   if (isClickableOnly) {
     return (
       <TouchableOpacity
-        style={styles.container}
+        style={[styles.container, { borderColor: theme.border }]}
         onPress={() => router.push('/search' as any)}
         activeOpacity={0.85}
       >
-        <Ionicons name="search" size={19} color={Palette.primary} style={styles.searchIcon} />
+        <Ionicons
+          name="search"
+          size={19}
+          color={theme.statusBarStyle === 'dark' ? theme.charcoal : theme.primary}
+          style={styles.searchIcon}
+        />
         <View style={styles.textContainer}>
-          <Text style={styles.placeholderText} numberOfLines={1}>
-            {placeholders[placeholderIndex]}
+          <Text
+            style={[styles.placeholderText, { color: theme.textSecondary }]}
+            numberOfLines={1}
+          >
+            {placeholders[placeholderIndex % placeholders.length]}
           </Text>
         </View>
-        <View style={styles.divider} />
+        <View style={[styles.divider, { backgroundColor: theme.divider }]} />
         <TouchableOpacity
           style={styles.micButton}
           onPress={() => router.push('/search' as any)}
         >
-          <MaterialCommunityIcons name="microphone" size={19} color={Palette.charcoal} />
+          <MaterialCommunityIcons name="microphone" size={19} color={theme.charcoal} />
         </TouchableOpacity>
       </TouchableOpacity>
     );
   }
 
   return (
-    <View style={[styles.container, isFocused && styles.containerFocused]}>
+    <View
+      style={[
+        styles.container,
+        { borderColor: isFocused ? theme.primary : theme.border },
+      ]}
+    >
       <Ionicons
         name="search"
         size={19}
-        color={isFocused ? Palette.primary : Palette.charcoal}
+        color={isFocused ? theme.primary : theme.charcoal}
         style={styles.searchIcon}
       />
       <TextInput
-        style={styles.input}
-        placeholder={placeholders[placeholderIndex]}
-        placeholderTextColor={Palette.textSecondary}
+        style={[styles.input, { color: theme.textPrimary }]}
+        placeholder={placeholders[placeholderIndex % placeholders.length]}
+        placeholderTextColor={theme.textSecondary}
         value={value}
         onChangeText={onChangeText}
         onSubmitEditing={onSubmitEditing}

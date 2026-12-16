@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
 import { useOrderStore } from '@/store/orderStore';
 import { useAppTheme } from '@/store/dietStore';
 import { OrderStage } from '@/types/menu';
@@ -29,9 +30,32 @@ export default function OrderTrackingScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const router = useRouter();
   const theme = useAppTheme();
-  const { getOrder, updateOrderStage } = useOrderStore();
+  const accessToken = useCustomerAuthStore((s) => s.accessToken);
+  const { getOrder, syncSingleOrder } = useOrderStore();
+  const [refreshing, setRefreshing] = useState(false);
 
-  const order = getOrder(orderId || 'ord-1029');
+  const order = getOrder(orderId || '');
+
+  useEffect(() => {
+    if (!accessToken || !orderId) return;
+    let active = true;
+
+    const refresh = async () => {
+      await syncSingleOrder(orderId, accessToken);
+    };
+    void refresh();
+
+    const interval = setInterval(() => {
+      if (active && order?.currentStage !== 'Delivered' && order?.currentStage !== 'Cancelled') {
+        void refresh();
+      }
+    }, 8000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [accessToken, orderId, order?.currentStage, syncSingleOrder]);
 
   if (!order) {
     return (
@@ -51,10 +75,13 @@ export default function OrderTrackingScreen() {
 
   const currentStageIndex = stages.indexOf(order.currentStage);
 
-  const handleAdvanceStage = () => {
-    if (currentStageIndex < stages.length - 1) {
-      const nextStage = stages[currentStageIndex + 1];
-      updateOrderStage(order.id, nextStage);
+  const handleRefreshLiveStatus = async () => {
+    if (!orderId || !accessToken) return;
+    setRefreshing(true);
+    try {
+      await syncSingleOrder(orderId, accessToken);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -71,19 +98,32 @@ export default function OrderTrackingScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Top Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+              borderBottomWidth: 1.5,
+              borderBottomColor: theme.headerBorder,
+            },
+          ]}
+        >
           <TouchableOpacity onPress={() => router.push('/orders' as any)} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+            <Ionicons name="arrow-back" size={22} color={theme.headerText} />
           </TouchableOpacity>
           <View style={styles.headerTitleWrap}>
-            <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>Order #{order.orderNumber}</Text>
-            <Text style={[styles.headerSubtitle, { color: theme.headerSubtext }]}>{order.date}</Text>
+            <Text style={[styles.headerTitle, { color: theme.headerText }]}>
+              Order #{order.orderNumber}
+            </Text>
+            <Text style={[styles.headerSubtitle, { color: theme.headerSubtext }]}>
+              {order.date}
+            </Text>
           </View>
           <TouchableOpacity
             onPress={() => router.push('/' as any)}
             style={styles.homeBtn}
           >
-            <Ionicons name="home-outline" size={20} color="#FFFFFF" />
+            <Ionicons name="home-outline" size={20} color={theme.headerText} />
           </TouchableOpacity>
         </View>
 
@@ -93,7 +133,7 @@ export default function OrderTrackingScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* ETA & Status Hero Banner */}
-          <View style={[styles.heroCard, { backgroundColor: theme.primary }]}>
+          <View style={[styles.heroCard, { backgroundColor: theme.charcoal }]}>
             <View style={styles.heroTop}>
               <View>
                 <Text style={styles.heroStatusLabel}>CURRENT STATUS</Text>
@@ -115,21 +155,22 @@ export default function OrderTrackingScreen() {
                 : 'Our Master Ustad and royal valets are ensuring your food arrives piping hot and fresh.'}
             </Text>
 
-            {/* Real-time simulation control for review testing */}
-            {order.currentStage !== 'Delivered' && (
+            {/* Live backend status refresh */}
+            {order.currentStage !== 'Delivered' && order.currentStage !== 'Cancelled' && (
               <TouchableOpacity
                 style={styles.advanceStageBtn}
-                onPress={handleAdvanceStage}
+                onPress={() => void handleRefreshLiveStatus()}
+                disabled={refreshing}
                 activeOpacity={0.8}
               >
-                <MaterialCommunityIcons
-                  name="fast-forward"
+                <Ionicons
+                  name="refresh"
                   size={16}
                   color="#FFFFFF"
                   style={{ marginRight: 6 }}
                 />
                 <Text style={styles.advanceStageText}>
-                  Simulate Next Kitchen Stage →
+                  {refreshing ? 'Checking Kitchen Status...' : 'Refresh Live Status'}
                 </Text>
               </TouchableOpacity>
             )}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,61 +7,138 @@ import {
   TouchableOpacity,
   TextInput,
   Platform,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useCartStore } from '@/store/cartStore';
+import { useCartStore, useBrandCart } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
+import { useLoyaltyProgress } from '@/store/loyaltyStore';
 import { useUserStore } from '@/store/userStore';
 import { useOrderStore } from '@/store/orderStore';
 import { useAppTheme } from '@/store/dietStore';
-import { DeliveryAddress } from '@/types/menu';
-import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
+import { storefrontApi } from '@/services/backendApi';
+import { PhoneOtpModal } from '@/components/common/PhoneOtpModal';
+import { BRAND_META } from '@/constants/brandThemes';
+import { BorderRadius, Colors, Palette, Shadows, Spacing, Typography } from '@/constants/theme';
+
+interface WebRazorpayResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface WebRazorpayInstance {
+  open: () => void;
+  on: (event: string, cb: () => void) => void;
+}
+
+function loadWebRazorpayScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return resolve(false);
+    if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve(true);
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 export default function CheckoutScreen() {
   const router = useRouter();
   const theme = useAppTheme();
+  const activeBrand = useBrandStore((s) => s.activeBrand);
+  const brandMeta = BRAND_META[activeBrand];
+  const loyalty = useLoyaltyProgress();
+  const activeOutlet = useCatalogStore((s) => s.getActiveOutlet(activeBrand));
+  const paymentConfig = useCatalogStore((s) => s.brands[activeBrand]?.payment);
+  const hydrateBrand = useCatalogStore((s) => s.hydrateBrand);
+
   const {
     items,
-    getItemTotal,
-    getDeliveryCharge,
-    getTaxes,
+    appliedCoupon,
+    itemTotal,
+    deliveryCharge,
+    taxes,
     couponDiscount,
-    getGrandTotal,
+    grandTotal,
     deliveryInstruction,
-    clearCart,
-  } = useCartStore();
+    isQuoting,
+  } = useBrandCart();
+  const clearCart = useCartStore((s) => s.clearCart);
+  const refreshQuote = useCartStore((s) => s.refreshQuote);
 
-  const { profile, addresses, selectedAddressId, selectAddress, addAddress } =
-    useUserStore();
-  const { createOrder } = useOrderStore();
+  const { profile, addresses, selectedAddressId, selectAddress } = useUserStore();
+  const { upsertBackendOrder } = useOrderStore();
+  const { isAuthenticated, accessToken, phone: authPhone } = useCustomerAuthStore();
 
-  // Form states
-  const [customerName, setCustomerName] = useState(profile.name || 'Aamir Nawab');
-  const [customerPhone, setCustomerPhone] = useState(
-    profile.phone.replace('+91 ', '') || '9919121513'
-  );
+  const initialName = profile.name && profile.name !== 'Guest Customer' ? profile.name : '';
+  const initialPhoneDigits = (authPhone || profile.phone || '').replace(/\D/g, '').slice(-10);
+
+  const [customerName, setCustomerName] = useState(initialName);
+  const [customerPhone, setCustomerPhone] = useState(initialPhoneDigits);
   const [paymentMethod, setPaymentMethod] = useState<
     'Cash on Delivery' | 'UPI / Online' | 'Credit/Debit Card'
   >('UPI / Online');
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [otpModalVisible, setOtpModalVisible] = useState(false);
+
+  const idempotencyKeyRef = useRef<string>(
+    `rn_${activeBrand}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  );
 
   const selectedAddr =
     addresses.find((a) => a.id === selectedAddressId) || addresses[0];
 
-  const itemTotal = getItemTotal();
-  const deliveryCharge = getDeliveryCharge();
-  const taxes = getTaxes();
-  const grandTotal = getGrandTotal();
+  const isFreeOrder = loyalty.isNinthOrderFree && items.length > 0;
+  const finalPayable = isFreeOrder ? 0 : grandTotal;
 
-  const handlePlaceOrder = () => {
+  useEffect(() => {
+    void hydrateBrand(activeBrand);
+  }, [activeBrand, hydrateBrand]);
+
+  useEffect(() => {
+    if (!customerName && profile.name && profile.name !== 'Guest Customer') {
+      setCustomerName(profile.name);
+    }
+    if (!customerPhone && (authPhone || profile.phone)) {
+      setCustomerPhone((authPhone || profile.phone || '').replace(/\D/g, '').slice(-10));
+    }
+  }, [profile.name, profile.phone, authPhone, customerName, customerPhone]);
+
+  useEffect(() => {
+    if (items.length > 0 && activeOutlet?.id) {
+      void refreshQuote({
+        brandId: activeBrand,
+        outletId: activeOutlet.id,
+        applyLoyaltyReward: isFreeOrder,
+        accessToken,
+      });
+    }
+  }, [activeBrand, activeOutlet?.id, items, appliedCoupon, isFreeOrder, accessToken, refreshQuote]);
+
+  useEffect(() => {
+    idempotencyKeyRef.current = `rn_${activeBrand}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }, [activeBrand, items, appliedCoupon, selectedAddressId, paymentMethod]);
+
+  const handlePlaceOrder = async () => {
+    if (items.length === 0) {
+      setErrorMsg('Your cart is empty');
+      return;
+    }
     if (!customerName.trim()) {
       setErrorMsg('Please enter customer name');
       return;
     }
-    if (!customerPhone.trim() || customerPhone.length < 10) {
+    const cleanPhone = customerPhone.replace(/\D/g, '');
+    if (cleanPhone.length !== 10) {
       setErrorMsg('Please enter a valid 10-digit mobile number');
       return;
     }
@@ -69,33 +146,181 @@ export default function CheckoutScreen() {
       setErrorMsg('Please select a delivery address');
       return;
     }
+    if (!storefrontApi.isCentralConfigured()) {
+      setErrorMsg(
+        'Central backend URL is not configured (set EXPO_PUBLIC_BACKEND_URL in .env before placing orders).'
+      );
+      return;
+    }
+    if (!activeOutlet?.id) {
+      setErrorMsg('Loading active kitchen outlet. Please try again in a moment.');
+      void hydrateBrand(activeBrand, true);
+      return;
+    }
+    if (!isAuthenticated || !accessToken) {
+      setErrorMsg('');
+      setOtpModalVisible(true);
+      return;
+    }
 
     setErrorMsg('');
     setIsPlacingOrder(true);
 
-    setTimeout(() => {
-      const placedOrder = createOrder({
-        items,
-        itemTotal,
-        deliveryCharge,
-        tax: taxes,
-        discount: couponDiscount,
-        totalAmount: grandTotal,
-        deliveryAddress: selectedAddr,
-        paymentMethod,
-        deliveryInstruction,
+    try {
+      const apiMethod: 'razorpay' | 'cod' =
+        paymentMethod === 'Cash on Delivery' && !isFreeOrder ? 'cod' : 'razorpay';
+
+      const created = await storefrontApi.placeVerifiedOrder(
+        {
+          brandSlug: activeBrand,
+          outletId: activeOutlet.id,
+          idempotencyKey: idempotencyKeyRef.current,
+          paymentMethod: apiMethod,
+          customerName: customerName.trim(),
+          customerPhone: cleanPhone,
+          customerEmail: profile.email || undefined,
+          deliveryAddress: selectedAddr,
+          deliveryInstruction,
+          couponCode: appliedCoupon,
+          applyLoyaltyReward: isFreeOrder,
+          items,
+        },
+        accessToken
+      );
+
+      const syncAndComplete = async (verifiedRow = created.order) => {
+        const savedOrder = upsertBackendOrder(verifiedRow, activeBrand, selectedAddr, items);
+        void useUserStore.getState().hydrateFromBackend(accessToken);
+        clearCart(activeBrand);
+        idempotencyKeyRef.current = `rn_${activeBrand}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        setIsPlacingOrder(false);
+        router.replace({
+          pathname: '/tracking/[orderId]',
+          params: { orderId: savedOrder.orderNumber },
+        } as any);
+      };
+
+      // COD or 9th Free Reward (server confirmed 0-rupee order) completes immediately
+      if (apiMethod === 'cod' || created.order.payment_status === 'paid' || isFreeOrder) {
+        await syncAndComplete(created.order);
+        return;
+      }
+
+      if (!created.razorpay?.orderId) {
+        throw new Error('Payment gateway order was not initialized by server.');
+      }
+
+      // Online payment: NEVER mark paid without backend signature verification
+      if (Platform.OS === 'web') {
+        const loaded = await loadWebRazorpayScript();
+        const RazorpayCtor = (
+          window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => WebRazorpayInstance }
+        ).Razorpay;
+        if (!loaded || !RazorpayCtor) {
+          throw new Error('Unable to load Razorpay Checkout SDK on web.');
+        }
+
+        const rzp = new RazorpayCtor({
+          key: created.razorpay.keyId || paymentConfig?.publicKeyId || '',
+          amount: created.razorpay.amountPaise,
+          currency: created.razorpay.currency || 'INR',
+          name: brandMeta.name,
+          description: `Order ${created.order.order_number}`,
+          order_id: created.razorpay.orderId,
+          prefill: {
+            name: customerName.trim(),
+            contact: cleanPhone,
+          },
+          theme: { color: theme.primary },
+          handler: async (resp: WebRazorpayResponse) => {
+            try {
+              const verified = await storefrontApi.verifyRazorpayPayment(
+                {
+                  orderId: created.order.id,
+                  razorpay_order_id: resp.razorpay_order_id,
+                  razorpay_payment_id: resp.razorpay_payment_id,
+                  razorpay_signature: resp.razorpay_signature,
+                },
+                accessToken
+              );
+              await syncAndComplete(verified.order ?? created.order);
+            } catch (verifyErr) {
+              setIsPlacingOrder(false);
+              setErrorMsg(
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : 'Payment verification failed on server. Please retry.'
+              );
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              setIsPlacingOrder(false);
+              setErrorMsg('Payment was cancelled. Tap Place Order to retry or choose Cash on Delivery.');
+            },
+          },
+        });
+
+        rzp.on('payment.failed', () => {
+          setIsPlacingOrder(false);
+          setErrorMsg('Payment failed. Please retry or switch to Cash on Delivery.');
+        });
+
+        rzp.open();
+        return;
+      }
+
+      // Native Android / iOS: launch secure backend Razorpay checkout session via expo-web-browser
+      const redirectUri = Linking.createURL('checkout-callback');
+      const checkoutUrl = storefrontApi.buildMobileCheckoutUrl({
+        keyId: created.razorpay.keyId || paymentConfig?.publicKeyId || null,
+        orderId: created.razorpay.orderId,
+        amountPaise: created.razorpay.amountPaise,
+        currency: created.razorpay.currency || 'INR',
+        orderNumber: created.order.order_number,
+        brandName: brandMeta.name,
+        customerName: customerName.trim(),
+        customerPhone: cleanPhone,
+        redirectUri,
       });
 
-      // Clear the cart
-      clearCart();
-      setIsPlacingOrder(false);
+      const browserRes = await WebBrowser.openAuthSessionAsync(checkoutUrl, redirectUri);
+      if (browserRes.type !== 'success' || !browserRes.url) {
+        setIsPlacingOrder(false);
+        setErrorMsg('Payment was cancelled or interrupted. Tap Place Order to retry.');
+        return;
+      }
 
-      // Navigate to live order tracking screen
-      router.replace({
-        pathname: '/tracking/[orderId]',
-        params: { orderId: placedOrder.id },
-      } as any);
-    }, 700);
+      const parsedUrl = Linking.parse(browserRes.url);
+      const qp = parsedUrl.queryParams ?? {};
+      if (qp.status !== 'success') {
+        setIsPlacingOrder(false);
+        setErrorMsg(
+          typeof qp.reason === 'string' && qp.reason
+            ? `Payment failed: ${qp.reason}`
+            : 'Payment was not completed. Please retry.'
+        );
+        return;
+      }
+
+      const verified = await storefrontApi.verifyRazorpayPayment(
+        {
+          orderId: created.order.id,
+          razorpay_order_id: String(qp.razorpay_order_id || ''),
+          razorpay_payment_id: String(qp.razorpay_payment_id || ''),
+          razorpay_signature: String(qp.razorpay_signature || ''),
+        },
+        accessToken
+      );
+      await syncAndComplete(verified.order ?? created.order);
+    } catch (err) {
+      setIsPlacingOrder(false);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to place verified order. Please try again.'
+      );
+    }
   };
 
   return (
@@ -105,11 +330,22 @@ export default function CheckoutScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+              borderBottomWidth: 1.5,
+              borderBottomColor: theme.headerBorder,
+            },
+          ]}
+        >
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+            <Ionicons name="arrow-back" size={22} color={theme.headerText} />
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>Review & Checkout</Text>
+          <Text style={[styles.headerTitle, { color: theme.headerText }]}>
+            {brandMeta.shortName} Checkout
+          </Text>
           <View style={{ width: 22 }} />
         </View>
 
@@ -380,21 +616,37 @@ export default function CheckoutScreen() {
             <View style={styles.billRow}>
               <Text style={styles.billLabel}>Delivery Fee</Text>
               <Text style={styles.billValue}>
-                {deliveryCharge === 0 ? 'FREE' : `₹${deliveryCharge}`}
+                {deliveryCharge === 0 || isFreeOrder ? 'FREE' : `₹${deliveryCharge}`}
               </Text>
             </View>
 
             <View style={styles.billRow}>
               <Text style={styles.billLabel}>GST (5%)</Text>
-              <Text style={styles.billValue}>₹{taxes}</Text>
+              <Text style={styles.billValue}>{isFreeOrder ? '₹0' : `₹${taxes}`}</Text>
             </View>
+
+            {isFreeOrder && (
+              <View style={styles.billRow}>
+                <Text style={[styles.billLabel, { color: '#15803D', fontWeight: '700' }]}>
+                  🎉 9th Order FREE Loyalty Reward
+                </Text>
+                <Text style={[styles.billValue, { color: '#15803D', fontWeight: '700' }]}>
+                  -₹{grandTotal}
+                </Text>
+              </View>
+            )}
 
             <View style={styles.divider} />
 
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>Grand Total</Text>
-              <Text style={[styles.totalAmount, { color: theme.primary }]}>
-                ₹{grandTotal}
+              <Text
+                style={[
+                  styles.totalAmount,
+                  { color: isFreeOrder ? '#15803D' : theme.textPrimary },
+                ]}
+              >
+                ₹{finalPayable}
               </Text>
             </View>
           </View>
@@ -407,28 +659,58 @@ export default function CheckoutScreen() {
         {/* Bottom Place Order CTA */}
         <View style={styles.bottomBar}>
           <View>
-            <Text style={styles.bottomPayLabel}>AMOUNT PAYABLE</Text>
-            <Text style={[styles.bottomPayAmount, { color: theme.primary }]}>
-              ₹{grandTotal}
+            <Text style={styles.bottomPayLabel}>
+              {isFreeOrder ? '9TH ORDER FREE' : 'AMOUNT PAYABLE'}
+            </Text>
+            <Text
+              style={[
+                styles.bottomPayAmount,
+                { color: isFreeOrder ? '#15803D' : theme.textPrimary },
+              ]}
+            >
+              ₹{finalPayable}
             </Text>
           </View>
 
           <TouchableOpacity
             style={[
               styles.placeOrderBtn,
-              { backgroundColor: theme.primary },
-              isPlacingOrder && styles.placeOrderBtnDisabled,
+              { backgroundColor: isFreeOrder ? '#16A34A' : theme.primary },
+              (isPlacingOrder || isQuoting) && styles.placeOrderBtnDisabled,
             ]}
-            onPress={handlePlaceOrder}
-            disabled={isPlacingOrder}
+            onPress={() => void handlePlaceOrder()}
+            disabled={isPlacingOrder || isQuoting}
             activeOpacity={0.85}
           >
-            <Text style={styles.placeOrderText}>
-              {isPlacingOrder ? 'Confirming Feast...' : 'Place Royal Order'}
+            <Text
+              style={[
+                styles.placeOrderText,
+                { color: isFreeOrder ? '#FFFFFF' : theme.primaryText },
+              ]}
+            >
+              {isPlacingOrder
+                ? 'Confirming Order...'
+                : !isAuthenticated
+                ? 'Verify OTP & Place Order'
+                : isFreeOrder
+                ? 'Place FREE 9th Order'
+                : `Place ${brandMeta.shortName} Order`}
             </Text>
-            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+            <Ionicons
+              name="arrow-forward"
+              size={18}
+              color={isFreeOrder ? '#FFFFFF' : theme.primaryText}
+            />
           </TouchableOpacity>
         </View>
+        <PhoneOtpModal
+          visible={otpModalVisible}
+          initialPhone={customerPhone}
+          onClose={() => setOtpModalVisible(false)}
+          onSuccess={() => {
+            void handlePlaceOrder();
+          }}
+        />
       </View>
     </SafeAreaView>
   );

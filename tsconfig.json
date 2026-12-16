@@ -16,5 +16,12 @@
     "**/*.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
+  ],
+  "exclude": [
+    "admin-dashboard",
+    "biryani-heritage-takeaway-website",
+    "BawaalFood4",
+    "CraveIt",
+    "node_modules"
   ]
 }

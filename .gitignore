@@ -30,8 +30,10 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
+# local env files (never commit secrets or runtime environment configs)
+.env
+.env.*
+!.env.example
 
 # typescript
 *.tsbuildinfo
@@ -41,3 +43,31 @@ example
 # generated native folders
 /ios
 /android
+
+# Phase 7 legacy backups & migration reconciliation outputs (may contain operational PII)
+migration-backups/
+reconciliation-logs/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Separate FoodOps repositories - never include in mobile app repository
+/BawaalFood4/
+/CraveIt/
+/admin-dashboard/
+/biryani-heritage-takeaway-website/

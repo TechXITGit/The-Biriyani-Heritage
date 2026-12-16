@@ -11,57 +11,61 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { allDishes } from '@/data/menuData';
+import { getBrandDishes, getBrandTrendingSearches } from '@/data/brandMenus';
+import { BRAND_META } from '@/constants/brandThemes';
 import { FoodCardHorizontal } from '@/components/cards/FoodCardHorizontal';
 import { VegToggle } from '@/components/common/VegToggle';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
-import { useCartStore } from '@/store/cartStore';
+import { useBrandCart } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useDietStore, useAppTheme } from '@/store/dietStore';
-
-const popularSearches = [
-  'Awadhi Dum Biryani',
-  'Galauti Kebab',
-  'Butter Chicken',
-  'Rumali Roti',
-  'Chicken Tikka',
-  'Mutton Korma',
-  'Paneer Butter Masala',
-  'Biryani Combo',
-];
 
 export default function SearchScreen() {
   const router = useRouter();
   const theme = useAppTheme();
+  const activeBrand = useBrandStore((s) => s.activeBrand);
+  const brandMeta = BRAND_META[activeBrand];
+  const storeDishes = useCatalogStore((s) => s.brands[activeBrand]?.dishes);
+  const brandDishes = useMemo(
+    () => (storeDishes && storeDishes.length > 0 ? storeDishes : getBrandDishes(activeBrand)),
+    [activeBrand, storeDishes]
+  );
+  const popularSearches = useMemo(
+    () => getBrandTrendingSearches(activeBrand),
+    [activeBrand]
+  );
   const isVegOnly = useDietStore((state) => state.isVegOnly);
 
   const [query, setQuery] = useState('');
   const [filterBudget, setFilterBudget] = useState(false); // under 200
 
-  const cartItemCount = useCartStore((state) => state.getItemCount());
-  const cartGrandTotal = useCartStore((state) => state.getGrandTotal());
+  const { itemCount: cartItemCount, grandTotal: cartGrandTotal } = useBrandCart();
 
   const searchResults = useMemo(() => {
     if (!query.trim()) return [];
 
     const lowerQuery = query.toLowerCase().trim();
 
-    return allDishes.filter((dish) => {
-      // Global diet mode tracking
+    return brandDishes.filter((dish) => {
       if (isVegOnly && !dish.isVeg) return false;
 
       const matchName = dish.name.toLowerCase().includes(lowerQuery);
       const matchCategory = dish.category.toLowerCase().includes(lowerQuery);
       const matchDesc = dish.description.toLowerCase().includes(lowerQuery);
+      const matchRest = dish.restaurantName?.toLowerCase().includes(lowerQuery);
       const matchIng = dish.ingredients?.some((i) =>
         i.toLowerCase().includes(lowerQuery)
       );
 
-      if (!matchName && !matchCategory && !matchDesc && !matchIng) return false;
+      if (!matchName && !matchCategory && !matchDesc && !matchRest && !matchIng) {
+        return false;
+      }
       if (filterBudget && (dish.halfPrice || dish.fullPrice) > 200) return false;
 
       return true;
     });
-  }, [query, isVegOnly, filterBudget]);
+  }, [brandDishes, query, isVegOnly, filterBudget]);
 
   return (
     <SafeAreaView
@@ -70,21 +74,30 @@ export default function SearchScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Top Search Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+              borderBottomWidth: 1.5,
+              borderBottomColor: theme.headerBorder,
+            },
+          ]}
+        >
           <View style={styles.inputContainer}>
             <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-              <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+              <Ionicons name="arrow-back" size={22} color={theme.headerText} />
             </TouchableOpacity>
 
             <View style={styles.searchInputWrap}>
-              <Ionicons name="search" size={18} color={theme.primary} />
+              <Ionicons
+                name="search"
+                size={18}
+                color={theme.statusBarStyle === 'dark' ? '#1C1917' : theme.primary}
+              />
               <TextInput
                 style={styles.input}
-                placeholder={
-                  isVegOnly
-                    ? 'Search veg biryani, paneer, chaap...'
-                    : 'Search for biryani, kebabs, curries...'
-                }
+                placeholder={`Search ${brandMeta.shortName}...`}
                 placeholderTextColor={Palette.text.secondary}
                 value={query}
                 onChangeText={setQuery}
@@ -170,7 +183,7 @@ export default function SearchScreen() {
               </View>
 
               <View style={styles.quickGrid}>
-                {allDishes
+                {brandDishes
                   .filter((d) => (isVegOnly ? d.isVeg : true) && d.isBestseller)
                   .slice(0, 4)
                   .map((dish) => (
@@ -237,8 +250,9 @@ export default function SearchScreen() {
                 <Ionicons name="bag-handle" size={18} color="#FFFFFF" />
               </View>
               <View>
-                <Text style={styles.cartBarCount}>
-                  {cartItemCount} {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
+                <Text style={[styles.cartBarCount, { color: theme.primaryLight }]}>
+                  {brandMeta.shortName.toUpperCase()} • {cartItemCount}{' '}
+                  {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
                 </Text>
                 <Text style={styles.cartBarTotal}>₹{cartGrandTotal} plus taxes</Text>
               </View>
@@ -249,8 +263,10 @@ export default function SearchScreen() {
               onPress={() => router.push('/cart' as any)}
               activeOpacity={0.85}
             >
-              <Text style={styles.cartBarCtaText}>View Cart</Text>
-              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+              <Text style={[styles.cartBarCtaText, { color: theme.floatingBarCtaText }]}>
+                View Cart
+              </Text>
+              <Ionicons name="arrow-forward" size={16} color={theme.floatingBarCtaText} />
             </TouchableOpacity>
           </View>
         )}

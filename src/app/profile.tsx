@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -13,17 +13,22 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useUserStore } from '@/store/userStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
 import { useOrderStore } from '@/store/orderStore';
 import { useAppTheme } from '@/store/dietStore';
+import { LoyaltyBanner } from '@/components/common/LoyaltyBanner';
+import { PhoneOtpModal } from '@/components/common/PhoneOtpModal';
 import { restaurantInfo } from '@/data/restaurantInfo';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 
 export default function ProfileScreen() {
   const router = useRouter();
   const theme = useAppTheme();
-  const { profile } = useUserStore();
+  const { profile, notifications, markNotificationRead } = useUserStore();
+  const { isAuthenticated, phone, accessToken, signOut } = useCustomerAuthStore();
   const { orders } = useOrderStore();
   const recentOrder = orders && orders.length > 0 ? orders[0] : null;
+  const [otpModalVisible, setOtpModalVisible] = useState(false);
 
   const handleOpenLink = (url: string) => {
     Linking.openURL(url).catch(() => {});
@@ -36,8 +41,19 @@ export default function ProfileScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
-          <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>Royal Profile</Text>
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+              borderBottomWidth: 1.5,
+              borderBottomColor: theme.headerBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.headerTitle, { color: theme.headerText }]}>
+            Profile & Rewards
+          </Text>
         </View>
 
         <ScrollView
@@ -48,21 +64,75 @@ export default function ProfileScreen() {
           {/* User Card */}
           <View style={styles.userCard}>
             <View style={[styles.avatarWrap, { backgroundColor: theme.primary }]}>
-              <Text style={styles.avatarText}>
-                {profile.name.charAt(0).toUpperCase()}
+              <Text style={[styles.avatarText, { color: theme.primaryText }]}>
+                {(profile.name || 'G').charAt(0).toUpperCase()}
               </Text>
             </View>
             <View style={styles.userInfo}>
               <View style={styles.userNameRow}>
-                <Text style={styles.userName}>{profile.name}</Text>
-                <View style={[styles.royalMemberTag, { backgroundColor: theme.accentGold }]}>
-                  <MaterialCommunityIcons name="crown" size={11} color="#FFFFFF" />
-                  <Text style={styles.royalMemberText}>ROYAL PATRON</Text>
+                <Text style={styles.userName}>{profile.name || 'Guest Customer'}</Text>
+                <View style={[styles.royalMemberTag, { backgroundColor: theme.charcoal }]}>
+                  <MaterialCommunityIcons name="crown" size={11} color="#FFC928" />
+                  <Text style={styles.royalMemberText}>
+                    {isAuthenticated ? 'VERIFIED' : 'GUEST'}
+                  </Text>
                 </View>
               </View>
-              <Text style={styles.userPhone}>{profile.phone}</Text>
-              <Text style={styles.userEmail}>{profile.email}</Text>
+              <Text style={styles.userPhone}>{phone || profile.phone || 'Not signed in'}</Text>
+              {profile.email ? <Text style={styles.userEmail}>{profile.email}</Text> : null}
+              <TouchableOpacity
+                onPress={() => {
+                  if (isAuthenticated) {
+                    void signOut();
+                  } else {
+                    setOtpModalVisible(true);
+                  }
+                }}
+                style={{
+                  marginTop: 8,
+                  alignSelf: 'flex-start',
+                  backgroundColor: isAuthenticated ? '#FEF2F2' : theme.primary,
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                }}
+              >
+                <Text
+                  style={{
+                    color: isAuthenticated ? '#B91C1C' : theme.primaryText,
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {isAuthenticated ? 'Sign Out' : 'Login / Register with OTP'}
+                </Text>
+              </TouchableOpacity>
             </View>
+          </View>
+
+          {notifications.length > 0 && (
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>NOTIFICATIONS ({notifications.filter((n) => !n.is_read).length} UNREAD)</Text>
+              {notifications.slice(0, 3).map((n) => (
+                <TouchableOpacity
+                  key={n.id}
+                  style={styles.menuItem}
+                  onPress={() => void markNotificationRead(n.id, accessToken)}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.menuItemTitle, !n.is_read && { color: theme.primary }]}>
+                      {n.title}
+                    </Text>
+                    <Text style={styles.menuItemSub}>{n.body}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {/* 8+1 Free Order Loyalty Card */}
+          <View style={{ marginHorizontal: -Spacing.lg, marginBottom: 4 }}>
+            <LoyaltyBanner />
           </View>
 
           {/* Dedicated My Orders & Reorder Section */}
@@ -286,6 +356,7 @@ export default function ProfileScreen() {
 
           <View style={{ height: 90 }} />
         </ScrollView>
+        <PhoneOtpModal visible={otpModalVisible} onClose={() => setOtpModalVisible(false)} />
       </View>
     </SafeAreaView>
   );

@@ -13,7 +13,7 @@ import { Dish } from '@/types/menu';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 import { VegIndicator } from '@/components/common/VegIndicator';
 import { Badge } from '@/components/common/Badge';
-import { useCartStore } from '@/store/cartStore';
+import { useCartStore, useBrandCart } from '@/store/cartStore';
 import { useAppTheme } from '@/store/dietStore';
 import { PortionModal } from '@/components/common/PortionModal';
 
@@ -29,14 +29,17 @@ export const FoodCardVertical: React.FC<FoodCardVerticalProps> = ({ dish, width 
   const addToCart = useCartStore((state) => state.addToCart);
   const decrementItem = useCartStore((state) => state.decrementItem);
   const incrementItem = useCartStore((state) => state.incrementItem);
-  const quantity = useCartStore((state) => state.getDishQuantity(dish.id));
+  const { items } = useBrandCart(dish.brandId);
+  const quantity = items
+    .filter((i) => i.dish.id === dish.id)
+    .reduce((sum, i) => sum + i.quantity, 0);
 
   const handleAddPress = (e: any) => {
     e.stopPropagation();
     if (dish.halfPrice) {
       setModalVisible(true);
     } else {
-      addToCart(dish, 'full', 1);
+      addToCart(dish, 'full', 1, dish.brandId);
     }
   };
 
@@ -48,11 +51,45 @@ export const FoodCardVertical: React.FC<FoodCardVerticalProps> = ({ dish, width 
   };
 
   const displayPrice = dish.halfPrice ? dish.halfPrice : dish.fullPrice;
+  const addBtnBg =
+    theme.brandId === 'crave-it'
+      ? '#FFBE0B'
+      : theme.brandId === 'bawaal'
+      ? '#D92720'
+      : theme.isVegOnly
+      ? '#E8F5E9'
+      : Palette.primarySoft;
+  const addBtnText =
+    theme.brandId === 'crave-it'
+      ? '#1C1917'
+      : theme.brandId === 'bawaal'
+      ? '#FFFFFF'
+      : theme.primary;
+  const addBtnBorder =
+    theme.brandId === 'crave-it'
+      ? '#1C1917'
+      : theme.brandId === 'bawaal'
+      ? '#191512'
+      : theme.primary;
 
   return (
     <>
       <TouchableOpacity
-        style={[styles.card, { width }]}
+        style={[
+          styles.card,
+          {
+            width,
+            backgroundColor: theme.card,
+            borderColor:
+              dish.isAvailable !== false && dish.manualStatus === 'low_stock'
+                ? '#F59E0B'
+                : theme.border,
+            borderWidth:
+              dish.isAvailable !== false && dish.manualStatus === 'low_stock'
+                ? 1.5
+                : theme.cardBorderWidth,
+          },
+        ]}
         onPress={handleCardPress}
         activeOpacity={0.9}
       >
@@ -60,22 +97,76 @@ export const FoodCardVertical: React.FC<FoodCardVerticalProps> = ({ dish, width 
         <View style={styles.imageContainer}>
           <Image
             source={{ uri: dish.image }}
-            style={styles.image}
+            style={[styles.image, dish.isAvailable === false && styles.soldOutImage]}
             contentFit="cover"
             transition={300}
           />
 
+          {dish.isAvailable !== false && dish.manualStatus === 'low_stock' && (
+            <View style={styles.lowStockCornerBadge}>
+              <Text style={styles.lowStockCornerText}>LOW STOCK</Text>
+            </View>
+          )}
+
+          {dish.isAvailable === false && (
+            <View style={styles.soldOutOverlay}>
+              <View style={styles.soldOutOverlayBadge}>
+                <Text style={styles.soldOutOverlayText}>SOLD OUT</Text>
+              </View>
+            </View>
+          )}
+
           {/* Rating tag overlay */}
-          <View style={styles.ratingBadge}>
+          <View style={[styles.ratingBadge, { backgroundColor: theme.ratingBadgeBg }]}>
             <Ionicons name="star" size={10} color="#FFFFFF" style={{ marginRight: 2 }} />
             <Text style={styles.ratingText}>{dish.rating}</Text>
           </View>
 
           {/* Special tag (Bestseller / Chef's) */}
           {dish.isBestseller && (
-            <View style={styles.bestsellerTag}>
-              <MaterialCommunityIcons name="crown" size={10} color="#FFFFFF" />
-              <Text style={styles.bestsellerText}>ROYAL</Text>
+            <View
+              style={[
+                styles.bestsellerTag,
+                {
+                  backgroundColor:
+                    theme.brandId === 'bawaal'
+                      ? '#FFC928'
+                      : theme.brandId === 'crave-it'
+                      ? '#1C1917'
+                      : theme.primary,
+                },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="crown"
+                size={10}
+                color={
+                  theme.brandId === 'bawaal'
+                    ? '#191512'
+                    : theme.brandId === 'crave-it'
+                    ? '#FFBE0B'
+                    : '#FFFFFF'
+                }
+              />
+              <Text
+                style={[
+                  styles.bestsellerText,
+                  {
+                    color:
+                      theme.brandId === 'bawaal'
+                        ? '#191512'
+                        : theme.brandId === 'crave-it'
+                        ? '#FFBE0B'
+                        : '#FFFFFF',
+                  },
+                ]}
+              >
+                {theme.brandId === 'bawaal'
+                  ? 'BAWAAL'
+                  : theme.brandId === 'crave-it'
+                  ? 'TOP PICK'
+                  : 'ROYAL'}
+              </Text>
             </View>
           )}
 
@@ -90,55 +181,70 @@ export const FoodCardVertical: React.FC<FoodCardVerticalProps> = ({ dish, width 
           {/* Veg / Non-Veg & Name */}
           <View style={styles.nameRow}>
             <VegIndicator isVeg={dish.isVeg} size={13} />
-            <Text style={styles.name} numberOfLines={2}>
+            <Text style={[styles.name, { color: theme.textPrimary }]} numberOfLines={2}>
               {dish.name}
             </Text>
           </View>
 
           {/* Price & Add Action */}
-          <View style={styles.bottomRow}>
+          <View style={[styles.bottomRow, { borderTopColor: theme.divider }]}>
             <View>
-              <Text style={styles.priceLabel}>Price</Text>
-              <Text style={styles.price}>₹{displayPrice}</Text>
+              <Text style={[styles.priceLabel, { color: theme.textSecondary }]}>Price</Text>
+              <Text style={[styles.price, { color: theme.textPrimary }]}>₹{displayPrice}</Text>
             </View>
 
-            {quantity === 0 ? (
+            {dish.isAvailable === false ? (
+              <View
+                style={[
+                  styles.addButton,
+                  {
+                    borderColor: '#D4C4B9',
+                    backgroundColor: '#F3F4F6',
+                    opacity: 0.75,
+                  },
+                ]}
+              >
+                <Text style={[styles.addText, { color: '#6B7280', fontSize: 10 }]}>
+                  SOLD OUT
+                </Text>
+              </View>
+            ) : quantity === 0 ? (
               <TouchableOpacity
                 style={[
                   styles.addButton,
                   {
-                    borderColor: theme.primary,
-                    backgroundColor: theme.isVegOnly ? '#E8F5E9' : Palette.primarySoft,
+                    borderColor: addBtnBorder,
+                    backgroundColor: addBtnBg,
                   },
                 ]}
                 onPress={handleAddPress}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.addText, { color: theme.primary }]}>ADD</Text>
+                <Text style={[styles.addText, { color: addBtnText }]}>ADD</Text>
                 {dish.halfPrice && (
-                  <Text style={[styles.customText, { color: theme.primary }]}>+</Text>
+                  <Text style={[styles.customText, { color: addBtnText }]}>+</Text>
                 )}
               </TouchableOpacity>
             ) : (
-              <View style={[styles.qtyContainer, { backgroundColor: theme.primary }]}>
+              <View style={[styles.qtyContainer, { backgroundColor: theme.pillActive }]}>
                 <TouchableOpacity
                   style={styles.qtyBtn}
                   onPress={(e) => {
                     e.stopPropagation();
-                    decrementItem(dish.id, 'full');
+                    decrementItem(dish.id, 'full', dish.brandId);
                   }}
                 >
-                  <Ionicons name="remove" size={14} color="#FFFFFF" />
+                  <Ionicons name="remove" size={14} color={theme.pillActiveText} />
                 </TouchableOpacity>
-                <Text style={styles.qtyText}>{quantity}</Text>
+                <Text style={[styles.qtyText, { color: theme.pillActiveText }]}>{quantity}</Text>
                 <TouchableOpacity
                   style={styles.qtyBtn}
                   onPress={(e) => {
                     e.stopPropagation();
-                    incrementItem(dish.id, 'full');
+                    incrementItem(dish.id, 'full', dish.brandId);
                   }}
                 >
-                  <Ionicons name="add" size={14} color="#FFFFFF" />
+                  <Ionicons name="add" size={14} color={theme.pillActiveText} />
                 </TouchableOpacity>
               </View>
             )}
@@ -173,6 +279,52 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
     height: '100%',
+  },
+  soldOutImage: {
+    opacity: 0.45,
+  },
+  soldOutOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(17, 24, 39, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 4,
+  },
+  soldOutOverlayBadge: {
+    backgroundColor: 'rgba(153, 27, 27, 0.92)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.35)',
+  },
+  soldOutOverlayText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: Typography.weights.extraBold,
+    letterSpacing: 0.8,
+  },
+  lowStockCornerBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.sm,
+    zIndex: 5,
+  },
+  lowStockCornerText: {
+    color: '#B45309',
+    fontSize: 8.5,
+    fontWeight: Typography.weights.extraBold,
+    letterSpacing: 0.5,
   },
   ratingBadge: {
     position: 'absolute',

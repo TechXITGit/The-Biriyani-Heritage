@@ -1,3 +1,5 @@
+export type BrandId = 'tbh' | 'crave-it' | 'bawaal';
+
 export type CategoryId =
   | 'all'
   | 'biryani'
@@ -7,7 +9,17 @@ export type CategoryId =
   | 'veg'
   | 'non-veg'
   | 'rolls-breads'
-  | 'combos';
+  | 'combos'
+  | 'rolls'
+  | 'momos'
+  | 'chinese'
+  | 'rice-noodles'
+  | 'pizza'
+  | 'chaat'
+  | 'thali'
+  | 'dosa'
+  | 'desserts'
+  | 'shakes';
 
 export type CategoryDisplay =
   | 'All'
@@ -18,14 +30,50 @@ export type CategoryDisplay =
   | 'Veg'
   | 'Non-Veg'
   | 'Rolls & Breads'
-  | 'Combos';
+  | 'Combos'
+  | 'Rolls'
+  | 'Momos'
+  | 'Chinese'
+  | 'Rice & Noodles'
+  | 'Pizza'
+  | 'Chaat'
+  | 'Thali'
+  | 'Dosa'
+  | 'Desserts'
+  | 'Shakes';
 
 export type PortionOption = 'half' | 'full' | 'single';
 
+export interface DishVariant {
+  id: string;
+  portionKey: PortionOption;
+  label: string;
+  pricePaise: number;
+}
+
 export interface Dish {
   id: string;
+  backendProductId?: string;
+  brandId?: BrandId;
+  restaurantName?: string;
   name: string;
-  category: 'Biryani' | 'Kebabs' | 'Curries' | 'Tikkas' | 'Rolls & Breads' | 'Combos';
+  category:
+    | 'Biryani'
+    | 'Kebabs'
+    | 'Curries'
+    | 'Tikkas'
+    | 'Rolls & Breads'
+    | 'Combos'
+    | 'Rolls'
+    | 'Momos'
+    | 'Chinese'
+    | 'Rice & Noodles'
+    | 'Pizza'
+    | 'Chaat'
+    | 'Thali'
+    | 'Dosa'
+    | 'Desserts'
+    | 'Shakes';
   isVeg: boolean;
   description: string;
   fullPrice: number;
@@ -43,6 +91,11 @@ export interface Dish {
   calories?: string;
   heritageStory?: string;
   ingredients?: string[];
+  variantId?: string;
+  variants?: DishVariant[];
+  addonGroupIds?: string[];
+  isAvailable?: boolean;
+  manualStatus?: string;
 }
 
 export interface CartItem {
@@ -72,7 +125,8 @@ export type OrderStage =
   | 'Order Confirmed'
   | 'Preparing Your Food'
   | 'Out for Delivery'
-  | 'Delivered';
+  | 'Delivered'
+  | 'Cancelled';
 
 export interface OrderTimelineStep {
   stage: OrderStage;
@@ -84,6 +138,9 @@ export interface OrderTimelineStep {
 
 export interface Order {
   id: string;
+  brandId?: BrandId;
+  outletId?: string;
+  isFreeRewardOrder?: boolean;
   orderNumber: string;
   date: string;
   items: CartItem[];
@@ -94,7 +151,7 @@ export interface Order {
   totalAmount: number;
   deliveryAddress: DeliveryAddress;
   paymentMethod: 'Cash on Delivery' | 'UPI / Online' | 'Credit/Debit Card';
-  paymentStatus: 'Pending' | 'Paid';
+  paymentStatus: 'Pending' | 'Paid' | 'Failed';
   deliveryInstruction?: string;
   currentStage: OrderStage;
   timeline: OrderTimelineStep[];

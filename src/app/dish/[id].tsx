@@ -12,22 +12,34 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { allDishes } from '@/data/menuData';
+import { findDishById } from '@/data/brandMenus';
 import { PortionOption } from '@/types/menu';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 import { VegIndicator } from '@/components/common/VegIndicator';
 import { Badge } from '@/components/common/Badge';
 import { useCartStore } from '@/store/cartStore';
 import { useAppTheme } from '@/store/dietStore';
+import { useCatalogStore } from '@/store/catalogStore';
+import { useUserStore } from '@/store/userStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
 
 export default function FoodDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const theme = useAppTheme();
+  useCatalogStore((s) => s.brands);
+  const findCatalogDish = useCatalogStore((s) => s.findDish);
+  const getBrandUuidByBrandId = useCatalogStore((s) => s.getBrandUuidByBrandId);
+  const toggleFavorite = useUserStore((s) => s.toggleFavorite);
+  const isFavoriteFn = useUserStore((s) => s.isFavorite);
+  const { accessToken, customerId } = useCustomerAuthStore();
 
-  const dish = allDishes.find((d) => d.id === id) || allDishes[0];
+  const dish =
+    (id ? findCatalogDish(id) || findDishById(id) : undefined) || allDishes[0];
   const [selectedPortion, setSelectedPortion] = useState<PortionOption>('full');
   const [quantity, setQuantity] = useState(1);
-  const [isFavorite, setIsFavorite] = useState(false);
+  const favKey = dish.backendProductId || dish.id;
+  const isFavorite = isFavoriteFn(favKey);
 
   const addToCart = useCartStore((state) => state.addToCart);
 
@@ -39,7 +51,8 @@ export default function FoodDetailScreen() {
   const totalAmount = currentPrice * quantity;
 
   const handleAddToCart = () => {
-    addToCart(dish, selectedPortion, quantity);
+    if (dish.isAvailable === false) return;
+    addToCart(dish, selectedPortion, quantity, dish.brandId);
     router.back();
   };
 
@@ -58,9 +71,17 @@ export default function FoodDetailScreen() {
           <View style={styles.heroImageContainer}>
             <Image
               source={{ uri: dish.image }}
-              style={styles.heroImage}
+              style={[styles.heroImage, dish.isAvailable === false && styles.heroImageSoldOut]}
               contentFit="cover"
             />
+
+            {dish.isAvailable === false && (
+              <View style={styles.soldOutHeroOverlay}>
+                <View style={styles.soldOutHeroBadge}>
+                  <Text style={styles.soldOutHeroText}>SOLD OUT</Text>
+                </View>
+              </View>
+            )}
 
             {/* Floating Top Controls */}
             <View style={styles.topControls}>
@@ -74,7 +95,14 @@ export default function FoodDetailScreen() {
 
               <TouchableOpacity
                 style={styles.circularBtn}
-                onPress={() => setIsFavorite(!isFavorite)}
+                onPress={() =>
+                  void toggleFavorite(
+                    favKey,
+                    getBrandUuidByBrandId(dish.brandId || 'tbh'),
+                    customerId,
+                    accessToken
+                  )
+                }
                 activeOpacity={0.8}
               >
                 <Ionicons
@@ -96,6 +124,16 @@ export default function FoodDetailScreen() {
             {/* Header Row: Veg/Non-Veg & Tags */}
             <View style={styles.badgeRow}>
               <VegIndicator isVeg={dish.isVeg} size={18} />
+              {dish.isAvailable === false && (
+                <View style={styles.soldOutStatusPill}>
+                  <Text style={styles.soldOutStatusText}>SOLD OUT</Text>
+                </View>
+              )}
+              {dish.isAvailable !== false && dish.manualStatus === 'low_stock' && (
+                <View style={styles.lowStockStatusPill}>
+                  <Text style={styles.lowStockStatusText}>LOW STOCK • FEW LEFT</Text>
+                </View>
+              )}
               {dish.isBestseller && (
                 <Badge type="bestseller" text="BESTSELLER" size="md" />
               )}
@@ -282,12 +320,16 @@ export default function FoodDetailScreen() {
 
           {/* Add to Cart CTA */}
           <TouchableOpacity
-            style={[styles.addToCartBtn, { backgroundColor: theme.primary }]}
+            style={[
+              styles.addToCartBtn,
+              { backgroundColor: dish.isAvailable === false ? '#9CA3AF' : theme.primary },
+            ]}
             onPress={handleAddToCart}
+            disabled={dish.isAvailable === false}
             activeOpacity={0.85}
           >
-            <Text style={styles.addToCartText}>
-              Add to Royal Feast • ₹{totalAmount}
+            <Text style={[styles.addToCartText, { color: theme.primaryText }]}>
+              {dish.isAvailable === false ? 'Currently Sold Out' : `Add to Cart • ₹${totalAmount}`}
             </Text>
           </TouchableOpacity>
         </View>
@@ -318,6 +360,61 @@ const styles = StyleSheet.create({
   heroImage: {
     width: '100%',
     height: '100%',
+  },
+  heroImageSoldOut: {
+    opacity: 0.45,
+  },
+  soldOutHeroOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(17, 24, 39, 0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  soldOutHeroBadge: {
+    backgroundColor: 'rgba(153, 27, 27, 0.94)',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+  },
+  soldOutHeroText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: Typography.weights.extraBold,
+    letterSpacing: 1.2,
+  },
+  soldOutStatusPill: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: BorderRadius.pill,
+  },
+  soldOutStatusText: {
+    color: '#991B1B',
+    fontSize: 11,
+    fontWeight: Typography.weights.extraBold,
+    letterSpacing: 0.6,
+  },
+  lowStockStatusPill: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: BorderRadius.pill,
+  },
+  lowStockStatusText: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: Typography.weights.extraBold,
+    letterSpacing: 0.5,
   },
   topControls: {
     position: 'absolute',

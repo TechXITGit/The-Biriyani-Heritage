@@ -1,12 +1,30 @@
-import { CartItem, DeliveryAddress, Order, OrderStage } from '@/types/menu';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { BRAND_META } from '@/constants/brandThemes';
+import {
+  BackendOrderRow,
+  mapBackendStatusToOrderStage,
+  storefrontApi,
+} from '@/services/backendApi';
+import { useCatalogStore } from '@/store/catalogStore';
+import { BrandId, CartItem, DeliveryAddress, Dish, Order, OrderStage } from '@/types/menu';
 
 interface OrderState {
   orders: Order[];
   activeOrderId: string | null;
+  hydrating: boolean;
+  hydrateFromBackend: (accessToken: string) => Promise<void>;
+  syncSingleOrder: (orderIdOrNumber: string, accessToken: string | null) => Promise<void>;
+  upsertBackendOrder: (row: BackendOrderRow, brandHint?: BrandId, addressHint?: DeliveryAddress, itemsHint?: CartItem[]) => Order;
   createOrder: (data: {
+    brandId?: BrandId;
+    outletId?: string;
+    backendOrderId?: string;
+    orderNumberOverride?: string;
+    paymentStatusOverride?: 'Pending' | 'Paid' | 'Failed';
+    isFreeRewardOrder?: boolean;
     items: CartItem[];
     itemTotal: number;
     deliveryCharge: number;
@@ -19,155 +37,236 @@ interface OrderState {
   }) => Order;
   getOrder: (id: string) => Order | undefined;
   updateOrderStage: (id: string, stage: OrderStage) => void;
+  updatePaymentStatus: (id: string, status: 'Pending' | 'Paid' | 'Failed') => void;
   setActiveOrder: (id: string | null) => void;
+  clearSessionOrders: () => void;
 }
 
-const initialOrders: Order[] = [
-  {
-    id: 'ord-1029',
-    orderNumber: 'BH-8924',
-    date: 'Today, 1:15 PM',
-    items: [
+const STAGE_SEQUENCE: OrderStage[] = [
+  'Order Placed',
+  'Order Confirmed',
+  'Preparing Your Food',
+  'Out for Delivery',
+  'Delivered',
+];
+
+function inferBrandId(row: BackendOrderRow, fallback?: BrandId): BrandId {
+  const fromCatalog = useCatalogStore.getState().resolveBrandIdFromUuid(row.brand_id);
+  if (fromCatalog) return fromCatalog;
+  if (fallback) return fallback;
+  const num = String(row.order_number || '').toUpperCase();
+  if (num.startsWith('CRV')) return 'crave-it';
+  if (num.startsWith('BWL')) return 'bawaal';
+  return 'tbh';
+}
+
+function buildTimelineForStage(stage: OrderStage, brandName: string, timeStr: string) {
+  if (stage === 'Cancelled') {
+    return [
       {
-        id: 'biryani-nv-1_full',
-        dish: {
-          id: 'biryani-nv-1',
-          name: 'Awadhi Mutton Biryani',
-          category: 'Biryani',
-          isVeg: false,
-          description: 'Fragrant basmati rice cooked with tender mutton in sealed handi.',
-          fullPrice: 420,
-          halfPrice: 220,
-          pieces: '1 Plate',
-          rating: 4.9,
-          ratingCount: 540,
-          image: 'https://clinquant-shortbread-e4c92f.netlify.app/images/menu/Awadhimutton.png',
-          prepTime: '30 mins',
-        },
-        portion: 'full',
-        quantity: 1,
-        unitPrice: 420,
-      },
-      {
-        id: 'kebab-nv-1_full',
-        dish: {
-          id: 'kebab-nv-1',
-          name: 'Mutton Galauti Kebab',
-          category: 'Kebabs',
-          isVeg: false,
-          description: 'Melt-in-mouth Awadhi kebabs pan seared in pure ghee.',
-          fullPrice: 280,
-          halfPrice: 150,
-          pieces: '4 Pieces',
-          rating: 4.9,
-          ratingCount: 980,
-          image: 'https://clinquant-shortbread-e4c92f.netlify.app/images/menu/galawati_kebab.png',
-          prepTime: '15-20 mins',
-        },
-        portion: 'full',
-        quantity: 1,
-        unitPrice: 280,
-      },
-      {
-        id: 'bread-3_full',
-        dish: {
-          id: 'bread-3',
-          name: 'Rumali Roti',
-          category: 'Rolls & Breads',
-          isVeg: true,
-          description: 'Paper-thin, ultra-soft flatbread baked on ulta tawa.',
-          fullPrice: 30,
-          pieces: '1 Piece',
-          rating: 4.8,
-          ratingCount: 780,
-          image: 'https://clinquant-shortbread-e4c92f.netlify.app/images/menu/Rumali.png',
-          prepTime: '5 mins',
-        },
-        portion: 'full',
-        quantity: 2,
-        unitPrice: 30,
-      },
-    ],
-    itemTotal: 760,
-    deliveryCharge: 0,
-    tax: 38,
-    discount: 50,
-    totalAmount: 748,
-    deliveryAddress: {
-      id: 'addr-1',
-      name: 'Aamir Nawab',
-      phone: '+91 99191 21513',
-      label: 'Home',
-      addressLine: 'Flat 402, Nawabi Enclave, Sector G',
-      area: 'LDA Colony',
-      city: 'Lucknow',
-      landmark: 'Opposite Power House Chauraha',
-      pincode: '226012',
-      isDefault: true,
-    },
-    paymentMethod: 'UPI / Online',
-    paymentStatus: 'Paid',
-    currentStage: 'Out for Delivery',
-    estimatedDeliveryTime: '2:00 PM (In 15 mins)',
-    deliveryPartner: {
-      name: 'Rashid Khan (Royal Courier)',
-      phone: '+91 98390 44122',
-      vehicleNumber: 'UP 32 BK 7821',
-    },
-    timeline: [
-      {
-        stage: 'Order Placed',
-        description: 'Received by The Biryani Heritage kitchen',
-        time: '1:15 PM',
+        stage: 'Order Placed' as OrderStage,
+        description: `Order submitted to ${brandName}`,
+        time: timeStr,
         isCompleted: true,
         isCurrent: false,
       },
       {
-        stage: 'Order Confirmed',
-        description: 'Kitchen has accepted and started the handi prep',
-        time: '1:18 PM',
+        stage: 'Cancelled' as OrderStage,
+        description: 'Order was cancelled',
+        time: timeStr,
         isCompleted: true,
-        isCurrent: false,
-      },
-      {
-        stage: 'Preparing Your Food',
-        description: 'Dum Pukht slow steam & fresh coal grilling in progress',
-        time: '1:22 PM',
-        isCompleted: true,
-        isCurrent: false,
-      },
-      {
-        stage: 'Out for Delivery',
-        description: 'Delivery partner Rashid is on his way in thermal box',
-        time: '1:42 PM',
-        isCompleted: false,
         isCurrent: true,
       },
-      {
-        stage: 'Delivered',
-        description: 'Royal feast handed over with royal accompaniments',
-        time: 'Estimated 2:00 PM',
-        isCompleted: false,
-        isCurrent: false,
-      },
-    ],
-  },
-];
+    ];
+  }
+  const idx = Math.max(0, STAGE_SEQUENCE.indexOf(stage));
+  const descriptions = [
+    `Received by ${brandName} kitchen`,
+    'Kitchen has accepted your order',
+    'Fresh preparation in progress',
+    'Assigned to delivery partner',
+    'Delivered piping hot to your doorstep',
+  ];
+  return STAGE_SEQUENCE.map((st, sIdx) => ({
+    stage: st,
+    description: descriptions[sIdx],
+    time: sIdx <= idx ? timeStr : 'Pending',
+    isCompleted: sIdx < idx || (sIdx === idx && stage === 'Delivered'),
+    isCurrent: sIdx === idx && stage !== 'Delivered',
+  }));
+}
+
+function mapBackendOrderRow(
+  row: BackendOrderRow,
+  brandHint?: BrandId,
+  addressHint?: DeliveryAddress,
+  itemsHint?: CartItem[]
+): Order {
+  const brandId = inferBrandId(row, brandHint);
+  const brandName = BRAND_META[brandId].name;
+  const stage = mapBackendStatusToOrderStage(row.status);
+  const placedDate = row.placed_at ? new Date(row.placed_at) : new Date();
+  const timeStr = placedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const dateStr = placedDate.toLocaleDateString([], { day: 'numeric', month: 'short' }) + `, ${timeStr}`;
+
+  const rawItems = Array.isArray(row.order_items) ? row.order_items : [];
+  const items: CartItem[] =
+    rawItems.length > 0
+      ? rawItems.map((it, idx) => {
+          const portion = (it.portion_snapshot === 'half' || it.portion_snapshot === 'single'
+            ? it.portion_snapshot
+            : 'full') as 'half' | 'full' | 'single';
+          const price = Math.round(Number(it.unit_price_paise || 0) / 100);
+          const pid = String(it.product_id || `item-${idx}`);
+          const catalogDish = useCatalogStore.getState().findDish(pid, brandId);
+          const dish: Dish = catalogDish || {
+            id: pid,
+            backendProductId: it.product_id ? String(it.product_id) : undefined,
+            brandId,
+            name: String(it.product_name_snapshot || 'Menu Item'),
+            category: 'Biryani',
+            isVeg: true,
+            description: '',
+            fullPrice: price,
+            rating: 4.8,
+            ratingCount: 100,
+            image: '',
+            prepTime: '25-30 mins',
+          };
+          return {
+            id: `${pid}_${portion}`,
+            dish,
+            portion,
+            quantity: Number(it.quantity || 1),
+            unitPrice: price,
+            instructions: it.instructions ? String(it.instructions) : undefined,
+          };
+        })
+      : itemsHint || [];
+
+  const addrObj = (row.address_snapshot && typeof row.address_snapshot === 'object'
+    ? row.address_snapshot
+    : {}) as Record<string, unknown>;
+  const deliveryAddress: DeliveryAddress = addressHint || {
+    id: 'addr-order',
+    name: String(addrObj.recipientName || addrObj.name || 'Customer'),
+    phone: String(addrObj.recipientPhone || addrObj.phone || ''),
+    label: (['Home', 'Office', 'Other'].includes(String(addrObj.label))
+      ? String(addrObj.label)
+      : 'Home') as 'Home' | 'Office' | 'Other',
+    addressLine: String(addrObj.addressLine || addrObj.address_line || 'Saved Delivery Address'),
+    area: String(addrObj.area || ''),
+    city: String(addrObj.city || 'Lucknow'),
+    landmark: addrObj.landmark ? String(addrObj.landmark) : '',
+    pincode: String(addrObj.pincode || ''),
+    isDefault: false,
+  };
+
+  const payMethodRaw = String(row.payment_method || '').toLowerCase();
+  const paymentMethod: Order['paymentMethod'] =
+    payMethodRaw === 'cod'
+      ? 'Cash on Delivery'
+      : payMethodRaw === 'card'
+        ? 'Credit/Debit Card'
+        : 'UPI / Online';
+
+  const paymentStatus: Order['paymentStatus'] =
+    row.payment_status === 'paid'
+      ? 'Paid'
+      : row.payment_status === 'failed'
+        ? 'Failed'
+        : 'Pending';
+
+  return {
+    id: row.id,
+    brandId,
+    outletId: row.outlet_id,
+    isFreeRewardOrder: Boolean(row.is_loyalty_reward_order),
+    orderNumber: row.order_number,
+    date: dateStr,
+    items,
+    itemTotal: Math.round(Number(row.subtotal_paise || 0) / 100),
+    deliveryCharge: Math.round(Number(row.delivery_charge_paise || 0) / 100),
+    tax: Math.round(Number(row.tax_paise || 0) / 100),
+    discount: Math.round(Number(row.discount_paise || 0) / 100),
+    totalAmount: Math.round(Number(row.total_paise || 0) / 100),
+    deliveryAddress,
+    paymentMethod,
+    paymentStatus,
+    deliveryInstruction: row.delivery_instruction || undefined,
+    currentStage: stage,
+    estimatedDeliveryTime: stage === 'Delivered' ? 'Delivered' : '25-30 mins',
+    timeline: buildTimelineForStage(stage, brandName, timeStr),
+  };
+}
 
 export const useOrderStore = create<OrderState>()(
   persist(
     (set, get) => ({
-      orders: initialOrders,
-      activeOrderId: 'ord-1029',
+      orders: [],
+      activeOrderId: null,
+      hydrating: false,
+
+      hydrateFromBackend: async (accessToken: string) => {
+        if (!accessToken || !storefrontApi.isCentralConfigured()) return;
+        set({ hydrating: true });
+        try {
+          const rows = await storefrontApi.fetchOrders(accessToken);
+          const mapped = rows.map((r) => mapBackendOrderRow(r));
+          set({
+            orders: mapped,
+            activeOrderId: mapped[0]?.id ?? null,
+          });
+        } catch {
+          // Keep existing cached orders on transient failure
+        } finally {
+          set({ hydrating: false });
+        }
+      },
+
+      syncSingleOrder: async (orderIdOrNumber: string, accessToken: string | null) => {
+        if (!accessToken || !storefrontApi.isCentralConfigured()) return;
+        const existing = get().orders.find(
+          (o) => o.id === orderIdOrNumber || o.orderNumber === orderIdOrNumber
+        );
+        const lookupKey = existing?.orderNumber || orderIdOrNumber;
+        try {
+          const remote = await storefrontApi.fetchOrderByNumber(lookupKey, accessToken);
+          if (!remote) return;
+          get().upsertBackendOrder(remote, existing?.brandId, existing?.deliveryAddress, existing?.items);
+        } catch {
+          // Ignore offline error cleanly
+        }
+      },
+
+      upsertBackendOrder: (row, brandHint, addressHint, itemsHint) => {
+        const mapped = mapBackendOrderRow(row, brandHint, addressHint, itemsHint);
+        const current = get().orders;
+        const exists = current.some((o) => o.id === mapped.id || o.orderNumber === mapped.orderNumber);
+        set({
+          orders: exists
+            ? current.map((o) => (o.id === mapped.id || o.orderNumber === mapped.orderNumber ? mapped : o))
+            : [mapped, ...current],
+          activeOrderId: mapped.id,
+        });
+        return mapped;
+      },
 
       createOrder: (data) => {
-        const orderId = `ord-${Date.now()}`;
-        const orderNumber = `BH-${Math.floor(1000 + Math.random() * 9000)}`;
+        const brandId: BrandId = data.brandId || 'tbh';
+        const prefix = brandId === 'crave-it' ? 'CRV' : brandId === 'bawaal' ? 'BWL' : 'TBH';
+        const brandName = BRAND_META[brandId].name;
+        const orderId = data.backendOrderId || `ord-${Date.now()}`;
+        const orderNumber =
+          data.orderNumberOverride || `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
         const now = new Date();
         const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
         const newOrder: Order = {
           id: orderId,
+          brandId,
+          outletId: data.outletId,
+          isFreeRewardOrder: data.isFreeRewardOrder || false,
           orderNumber,
           date: `Today, ${timeStr}`,
           items: data.items,
@@ -178,52 +277,13 @@ export const useOrderStore = create<OrderState>()(
           totalAmount: data.totalAmount,
           deliveryAddress: data.deliveryAddress,
           paymentMethod: data.paymentMethod,
-          paymentStatus: data.paymentMethod === 'Cash on Delivery' ? 'Pending' : 'Paid',
+          paymentStatus:
+            data.paymentStatusOverride ??
+            (data.isFreeRewardOrder || data.paymentMethod === 'Cash on Delivery' ? 'Paid' : 'Pending'),
           deliveryInstruction: data.deliveryInstruction,
           currentStage: 'Order Placed',
-          estimatedDeliveryTime: '30-35 mins',
-          deliveryPartner: {
-            name: 'Kashif Ali (Heritage Express)',
-            phone: '+91 99191 21513',
-            vehicleNumber: 'UP 32 DH 1944',
-          },
-          timeline: [
-            {
-              stage: 'Order Placed',
-              description: 'Received by The Biryani Heritage kitchen',
-              time: timeStr,
-              isCompleted: true,
-              isCurrent: true,
-            },
-            {
-              stage: 'Order Confirmed',
-              description: 'Kitchen has accepted your order',
-              time: 'Pending',
-              isCompleted: false,
-              isCurrent: false,
-            },
-            {
-              stage: 'Preparing Your Food',
-              description: 'Fresh Dum Pukht slow-cooking in progress',
-              time: 'Pending',
-              isCompleted: false,
-              isCurrent: false,
-            },
-            {
-              stage: 'Out for Delivery',
-              description: 'Assigned to delivery valet in insulated bag',
-              time: 'Pending',
-              isCompleted: false,
-              isCurrent: false,
-            },
-            {
-              stage: 'Delivered',
-              description: 'Delivered piping hot to your doorstep',
-              time: 'Pending',
-              isCompleted: false,
-              isCurrent: false,
-            },
-          ],
+          estimatedDeliveryTime: '25-30 mins',
+          timeline: buildTimelineForStage('Order Placed', brandName, timeStr),
         };
 
         set({
@@ -234,39 +294,26 @@ export const useOrderStore = create<OrderState>()(
         return newOrder;
       },
 
-      getOrder: (id) => {
-        return get().orders.find((o) => o.id === id);
-      },
+      getOrder: (id) =>
+        get().orders.find((o) => o.id === id || o.orderNumber === id),
 
       updateOrderStage: (id, stage) => {
-        const order = get().orders.find((o) => o.id === id);
+        const order = get().orders.find((o) => o.id === id || o.orderNumber === id);
         if (!order) return;
-
-        const stageOrder: OrderStage[] = [
-          'Order Placed',
-          'Order Confirmed',
-          'Preparing Your Food',
-          'Out for Delivery',
-          'Delivered',
-        ];
-
-        const targetIdx = stageOrder.indexOf(stage);
-
-        const updatedTimeline = order.timeline.map((step, idx) => ({
-          ...step,
-          isCompleted: idx < targetIdx,
-          isCurrent: idx === targetIdx,
-        }));
-
+        const brandName = BRAND_META[order.brandId || 'tbh'].name;
+        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const timeline = buildTimelineForStage(stage, brandName, timeStr);
         set({
           orders: get().orders.map((o) =>
-            o.id === id
-              ? {
-                ...o,
-                currentStage: stage,
-                timeline: updatedTimeline,
-              }
-              : o
+            o.id === order.id ? { ...o, currentStage: stage, timeline } : o
+          ),
+        });
+      },
+
+      updatePaymentStatus: (id, status) => {
+        set({
+          orders: get().orders.map((o) =>
+            o.id === id || o.orderNumber === id ? { ...o, paymentStatus: status } : o
           ),
         });
       },
@@ -274,10 +321,35 @@ export const useOrderStore = create<OrderState>()(
       setActiveOrder: (id) => {
         set({ activeOrderId: id });
       },
+
+      clearSessionOrders: () => {
+        set({ orders: [], activeOrderId: null });
+      },
     }),
     {
       name: 'biryani-heritage-orders',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => ({
+        getItem: async (name: string) => {
+          if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+            return window.localStorage.getItem(name);
+          }
+          return AsyncStorage.getItem(name);
+        },
+        setItem: async (name: string, value: string) => {
+          if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(name, value);
+            return;
+          }
+          return AsyncStorage.setItem(name, value);
+        },
+        removeItem: async (name: string) => {
+          if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.removeItem(name);
+            return;
+          }
+          return AsyncStorage.removeItem(name);
+        },
+      })),
     }
   )
 );

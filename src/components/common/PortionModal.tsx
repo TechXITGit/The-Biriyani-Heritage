@@ -13,6 +13,7 @@ import { Dish, PortionOption } from '@/types/menu';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 import { VegIndicator } from '@/components/common/VegIndicator';
 import { useCartStore } from '@/store/cartStore';
+import { useAppTheme } from '@/store/dietStore';
 
 interface PortionModalProps {
   visible: boolean;
@@ -27,6 +28,7 @@ export const PortionModal: React.FC<PortionModalProps> = ({
   onClose,
   onAdded,
 }) => {
+  const theme = useAppTheme();
   const [selectedPortion, setSelectedPortion] = useState<PortionOption>('full');
   const [qty, setQty] = useState(1);
   const addToCart = useCartStore((state) => state.addToCart);
@@ -39,6 +41,7 @@ export const PortionModal: React.FC<PortionModalProps> = ({
   const totalPrice = currentPrice * qty;
 
   const handleConfirm = () => {
+    if (dish.isAvailable === false) return;
     addToCart(dish, selectedPortion, qty);
     setQty(1);
     setSelectedPortion('full');
@@ -86,7 +89,10 @@ export const PortionModal: React.FC<PortionModalProps> = ({
             <TouchableOpacity
               style={[
                 styles.optionCard,
-                selectedPortion === 'half' && styles.optionCardSelected,
+                selectedPortion === 'half' && [
+                  styles.optionCardSelected,
+                  { borderColor: theme.strongBorder, backgroundColor: theme.primarySoft },
+                ],
               ]}
               onPress={() => setSelectedPortion('half')}
               activeOpacity={0.8}
@@ -95,10 +101,12 @@ export const PortionModal: React.FC<PortionModalProps> = ({
                 <View
                   style={[
                     styles.radio,
-                    selectedPortion === 'half' && styles.radioSelected,
+                    selectedPortion === 'half' && { borderColor: theme.strongBorder },
                   ]}
                 >
-                  {selectedPortion === 'half' && <View style={styles.radioInner} />}
+                  {selectedPortion === 'half' && (
+                    <View style={[styles.radioInner, { backgroundColor: theme.primary }]} />
+                  )}
                 </View>
                 <View>
                   <Text style={styles.optionLabel}>Half Plate</Text>
@@ -114,7 +122,10 @@ export const PortionModal: React.FC<PortionModalProps> = ({
           <TouchableOpacity
             style={[
               styles.optionCard,
-              selectedPortion === 'full' && styles.optionCardSelected,
+              selectedPortion === 'full' && [
+                styles.optionCardSelected,
+                { borderColor: theme.strongBorder, backgroundColor: theme.primarySoft },
+              ],
             ]}
             onPress={() => setSelectedPortion('full')}
             activeOpacity={0.8}
@@ -123,10 +134,12 @@ export const PortionModal: React.FC<PortionModalProps> = ({
               <View
                 style={[
                   styles.radio,
-                  selectedPortion === 'full' && styles.radioSelected,
+                  selectedPortion === 'full' && { borderColor: theme.strongBorder },
                 ]}
               >
-                {selectedPortion === 'full' && <View style={styles.radioInner} />}
+                {selectedPortion === 'full' && (
+                  <View style={[styles.radioInner, { backgroundColor: theme.primary }]} />
+                )}
               </View>
               <View>
                 <Text style={styles.optionLabel}>Full Plate</Text>
@@ -145,23 +158,29 @@ export const PortionModal: React.FC<PortionModalProps> = ({
                 style={styles.qtyBtn}
                 onPress={() => setQty((q) => Math.max(1, q - 1))}
               >
-                <Ionicons name="remove" size={18} color={Colors.royalMaroon} />
+                <Ionicons name="remove" size={18} color={theme.textPrimary} />
               </TouchableOpacity>
               <Text style={styles.qtyText}>{qty}</Text>
               <TouchableOpacity
                 style={styles.qtyBtn}
                 onPress={() => setQty((q) => q + 1)}
               >
-                <Ionicons name="add" size={18} color={Colors.royalMaroon} />
+                <Ionicons name="add" size={18} color={theme.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <TouchableOpacity
-              style={styles.addButton}
+              style={[
+                styles.addButton,
+                { backgroundColor: dish.isAvailable === false ? '#9CA3AF' : theme.primary },
+              ]}
               onPress={handleConfirm}
+              disabled={dish.isAvailable === false}
               activeOpacity={0.85}
             >
-              <Text style={styles.addButtonText}>Add to Cart • ₹{totalPrice}</Text>
+              <Text style={[styles.addButtonText, { color: theme.primaryText }]}>
+                {dish.isAvailable === false ? 'Sold Out' : `Add to Cart • ₹${totalPrice}`}
+              </Text>
             </TouchableOpacity>
           </View>
         </Pressable>

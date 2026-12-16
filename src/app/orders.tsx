@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,12 @@ import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useOrderStore } from '@/store/orderStore';
 import { useCartStore } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
 import { useAppTheme } from '@/store/dietStore';
+import { BRAND_META } from '@/constants/brandThemes';
+import { BrandId } from '@/types/menu';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 import { VegIndicator } from '@/components/common/VegIndicator';
 import { OrderAgainIcon } from '@/components/common/OrderAgainIcon';
@@ -20,13 +25,51 @@ import { OrderAgainIcon } from '@/components/common/OrderAgainIcon';
 export default function MyOrdersScreen() {
   const router = useRouter();
   const theme = useAppTheme();
-  const { orders } = useOrderStore();
+  const setActiveBrand = useBrandStore((s) => s.setActiveBrand);
+  const { orders, hydrateFromBackend } = useOrderStore();
   const addToCart = useCartStore((state) => state.addToCart);
+  const { isAuthenticated, accessToken } = useCustomerAuthStore();
+  const [reorderNotice, setReorderNotice] = useState('');
 
-  const handleReorder = (order: any) => {
-    order.items.forEach((item: any) => {
-      addToCart(item.dish, item.portion, item.quantity);
-    });
+  useEffect(() => {
+    if (isAuthenticated && accessToken) {
+      void hydrateFromBackend(accessToken);
+    }
+  }, [isAuthenticated, accessToken, hydrateFromBackend]);
+
+  const handleReorder = async (order: any) => {
+    const orderBrand: BrandId = order.brandId || 'tbh';
+    setActiveBrand(orderBrand);
+    await useCatalogStore.getState().hydrateBrand(orderBrand, true);
+    const liveDishes = useCatalogStore.getState().getDishes(orderBrand);
+
+    const skipped: string[] = [];
+    let addedCount = 0;
+
+    for (const item of order.items) {
+      const liveMatch = liveDishes.find(
+        (d) =>
+          d.id === item.dish.id ||
+          (item.dish.backendProductId && d.backendProductId === item.dish.backendProductId) ||
+          d.name.trim().toLowerCase() === String(item.dish.name || '').trim().toLowerCase()
+      );
+      if (liveMatch && liveMatch.isAvailable === false) {
+        skipped.push(liveMatch.name);
+        continue;
+      }
+      addToCart(liveMatch || item.dish, item.portion, item.quantity, orderBrand);
+      addedCount += 1;
+    }
+
+    if (skipped.length > 0 && addedCount === 0) {
+      setReorderNotice(`All items in #${order.orderNumber} are currently sold out.`);
+      return;
+    }
+    if (skipped.length > 0) {
+      setReorderNotice(`Skipped sold-out item(s): ${skipped.join(', ')}`);
+    } else {
+      setReorderNotice('');
+    }
     router.push({ pathname: '/cart', params: { tab: 'current' } } as any);
   };
 
@@ -44,18 +87,39 @@ export default function MyOrdersScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
-          <View>
-            <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>Past Orders & Reorder</Text>
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+              borderBottomWidth: 1.5,
+              borderBottomColor: theme.headerBorder,
+            },
+          ]}
+        >
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={[styles.headerTitle, { color: theme.headerText }]}>
+              Past Orders & Reorder
+            </Text>
             <Text style={[styles.headerSubtitle, { color: theme.headerSubtext }]}>
-              Reorder your previous Lucknow royal feasts in 1 tap
+              Reorder from TBH, Crave It & Bawaal Foods in 1 tap
             </Text>
           </View>
           <TouchableOpacity
-            style={[styles.exploreLink, { backgroundColor: 'rgba(255, 255, 255, 0.22)' }]}
+            style={[
+              styles.exploreLink,
+              {
+                backgroundColor:
+                  theme.statusBarStyle === 'dark'
+                    ? 'rgba(28, 25, 23, 0.14)'
+                    : 'rgba(255, 255, 255, 0.22)',
+              },
+            ]}
             onPress={() => router.push('/explore' as any)}
           >
-            <Text style={[styles.exploreLinkText, { color: '#FFFFFF' }]}>Order More</Text>
+            <Text style={[styles.exploreLinkText, { color: theme.headerText }]}>
+              Order More
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -64,6 +128,21 @@ export default function MyOrdersScreen() {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
+          {reorderNotice ? (
+            <View
+              style={{
+                backgroundColor: '#FEF2F2',
+                borderColor: '#FCA5A5',
+                borderWidth: 1,
+                borderRadius: 10,
+                padding: 12,
+              }}
+            >
+              <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '600' }}>
+                {reorderNotice}
+              </Text>
+            </View>
+          ) : null}
           {orders.length === 0 ? (
             <View style={styles.emptyContainer}>
               <MaterialCommunityIcons
@@ -92,7 +171,41 @@ export default function MyOrdersScreen() {
                   {/* Top Row: Order # & Status Badge */}
                   <View style={styles.cardTopRow}>
                     <View>
-                      <Text style={styles.orderNumber}>Order #{order.orderNumber}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={styles.orderNumber}>Order #{order.orderNumber}</Text>
+                        <View
+                          style={{
+                            backgroundColor: theme.primarySoft,
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                            borderRadius: 6,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: '800',
+                              color: theme.textPrimary,
+                            }}
+                          >
+                            {BRAND_META[order.brandId || 'tbh'].shortName.toUpperCase()}
+                          </Text>
+                        </View>
+                        {order.isFreeRewardOrder && (
+                          <View
+                            style={{
+                              backgroundColor: '#E8F5E9',
+                              paddingHorizontal: 7,
+                              paddingVertical: 2,
+                              borderRadius: 6,
+                            }}
+                          >
+                            <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#15803D' }}>
+                              9TH FREE
+                            </Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={styles.orderDate}>{order.date}</Text>
                     </View>
                     <View

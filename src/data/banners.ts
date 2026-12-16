@@ -15,9 +15,9 @@ export const heroBanners: BannerItem[] = [
   {
     id: 'hero-1',
     badge: 'ROYAL HERITAGE',
-    title: 'Experience The Royal Taste of Biryani',
-    subtitle: 'Authentic flavours. Royal recipes. Unforgettable experiences.',
-    tagline: 'Slow-cooked in dough-sealed handis (Dum Pukht) over charcoal.',
+    title: 'Royal Awadhi Biryani',
+    subtitle: 'Slow-cooked Dum Pukht handis.',
+    tagline: 'Dum Pukht',
     image: 'https://clinquant-shortbread-e4c92f.netlify.app/images/showcase/biryani.png',
     ctaText: 'Explore Menu',
     categoryTarget: 'biryani',
@@ -27,9 +27,9 @@ export const heroBanners: BannerItem[] = [
   {
     id: 'hero-2',
     badge: 'MON & THU SPECIAL',
-    title: 'Awadhi Biryani + Chilled Coke',
-    subtitle: 'Special celebratory combo deal starting at just ₹99 / ₹170.',
-    tagline: 'Served piping hot with burani raita and spicy salan.',
+    title: 'Biryani + Coke @ ₹99',
+    subtitle: 'Served hot with raita & salan.',
+    tagline: 'Combo Deal',
     image: 'https://clinquant-shortbread-e4c92f.netlify.app/images/menu/Combo1.jpg',
     ctaText: 'Grab Combo',
     categoryTarget: 'combos',
@@ -38,12 +38,12 @@ export const heroBanners: BannerItem[] = [
   },
   {
     id: 'hero-3',
-    badge: 'AWADHI MASTERPIECE',
-    title: 'Melt-in-Mouth Galauti Kebabs',
-    subtitle: '160 secret spices hand-pounded for Nawab Asaf-ud-Daula.',
-    tagline: 'Pure desi ghee pan-seared to silk-soft perfection.',
+    badge: 'CHEF SPECIAL',
+    title: 'Melt-in-Mouth Galauti',
+    subtitle: 'Pure desi ghee seared kebabs.',
+    tagline: 'Awadhi Classic',
     image: 'https://clinquant-shortbread-e4c92f.netlify.app/images/menu/galawati_kebab.png',
-    ctaText: 'Taste Royalty',
+    ctaText: 'Taste Now',
     categoryTarget: 'kebabs',
     bgColor: '#B94D79', // Primary Dark Rose
     accentColor: '#FCE8F0', // Primary Soft

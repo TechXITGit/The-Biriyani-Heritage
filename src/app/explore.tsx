@@ -11,14 +11,23 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { allDishes } from '@/data/menuData';
-import { categories } from '@/data/categories';
-import { CategoryId, Dish } from '@/types/menu';
+import {
+  getBrandCategories,
+  getBrandDishes,
+  matchesBrandCategory,
+} from '@/data/brandMenus';
+import { BRAND_META } from '@/constants/brandThemes';
+import { CategoryId } from '@/types/menu';
 import { FoodCardHorizontal } from '@/components/cards/FoodCardHorizontal';
 import { CategoryPill } from '@/components/cards/CategoryPill';
 import { VegToggle } from '@/components/common/VegToggle';
+import { BrandSwitcherBar } from '@/components/common/BrandSwitcherBar';
+import { LoyaltyHeaderButton } from '@/components/common/LoyaltyBanner';
+import { HeaderCurveEdge } from '@/components/common/HeaderCurveEdge';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
-import { useCartStore } from '@/store/cartStore';
+import { useBrandCart } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useDietStore, useAppTheme } from '@/store/dietStore';
 
 type SortOption = 'relevance' | 'rating' | 'price-asc' | 'price-desc';
@@ -61,6 +70,15 @@ export default function ExploreScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ category?: string }>();
   const theme = useAppTheme();
+  const activeBrand = useBrandStore((state) => state.activeBrand);
+  const brandMeta = BRAND_META[activeBrand];
+  const storeDishes = useCatalogStore((s) => s.brands[activeBrand]?.dishes);
+  const brandCategories = useMemo(() => getBrandCategories(activeBrand), [activeBrand]);
+  const brandDishes = useMemo(
+    () => (storeDishes && storeDishes.length > 0 ? storeDishes : getBrandDishes(activeBrand)),
+    [activeBrand, storeDishes]
+  );
+
   const isVegOnly = useDietStore((state) => state.isVegOnly);
   const setVegOnly = useDietStore((state) => state.setVegOnly);
 
@@ -74,8 +92,7 @@ export default function ExploreScreen() {
   const activeSortOption =
     SORT_OPTIONS.find((opt) => opt.id === sortBy) || SORT_OPTIONS[0];
 
-  const cartItemCount = useCartStore((state) => state.getItemCount());
-  const cartGrandTotal = useCartStore((state) => state.getGrandTotal());
+  const { itemCount: cartItemCount, grandTotal: cartGrandTotal } = useBrandCart();
 
   const handleCategorySelect = (catId: CategoryId) => {
     setSelectedCategory(catId);
@@ -86,9 +103,9 @@ export default function ExploreScreen() {
     }
   };
 
-  // Listen to incoming route query params (e.g. from Home screen explore by cuisine)
+  // Listen to incoming route query params
   useEffect(() => {
-    if (params.category && categories.some((c) => c.id === params.category)) {
+    if (params.category && brandCategories.some((c) => c.id === params.category)) {
       const cat = params.category as CategoryId;
       setSelectedCategory(cat);
       if (cat === 'veg') {
@@ -97,42 +114,30 @@ export default function ExploreScreen() {
         setVegOnly(false);
       }
     }
-  }, [params.category, setVegOnly]);
+  }, [params.category, brandCategories, setVegOnly]);
 
   // Filtered and Sorted list
   const filteredDishes = useMemo(() => {
-    let result = allDishes.filter((dish) => {
-      // Veg toggle enforcement
+    let result = brandDishes.filter((dish) => {
       if (isVegOnly && !dish.isVeg) return false;
 
-      // Search term
       if (searchQuery.trim().length > 0) {
         const query = searchQuery.toLowerCase().trim();
         const matchesName = dish.name.toLowerCase().includes(query);
         const matchesDesc = dish.description.toLowerCase().includes(query);
         const matchesCategory = dish.category.toLowerCase().includes(query);
+        const matchesRest = dish.restaurantName?.toLowerCase().includes(query);
         const matchesIngredients = dish.ingredients?.some((ing) =>
           ing.toLowerCase().includes(query)
         );
-        if (!matchesName && !matchesDesc && !matchesCategory && !matchesIngredients) {
+        if (!matchesName && !matchesDesc && !matchesCategory && !matchesRest && !matchesIngredients) {
           return false;
         }
       }
 
-      // Category filter
-      if (selectedCategory === 'biryani' && dish.category !== 'Biryani') return false;
-      if (selectedCategory === 'kebabs' && dish.category !== 'Kebabs') return false;
-      if (selectedCategory === 'curries' && dish.category !== 'Curries') return false;
-      if (selectedCategory === 'tikkas' && dish.category !== 'Tikkas') return false;
-      if (selectedCategory === 'combos' && dish.category !== 'Combos') return false;
-      if (selectedCategory === 'rolls-breads' && dish.category !== 'Rolls & Breads') return false;
-      if (selectedCategory === 'veg' && !dish.isVeg) return false;
-      if (selectedCategory === 'non-veg' && dish.isVeg) return false;
-
-      return true;
+      return matchesBrandCategory(dish, selectedCategory);
     });
 
-    // Sorting
     if (sortBy === 'rating') {
       result = [...result].sort((a, b) => b.rating - a.rating);
     } else if (sortBy === 'price-asc') {
@@ -148,7 +153,7 @@ export default function ExploreScreen() {
     }
 
     return result;
-  }, [searchQuery, selectedCategory, isVegOnly, sortBy]);
+  }, [brandDishes, searchQuery, selectedCategory, isVegOnly, sortBy]);
 
   return (
     <SafeAreaView
@@ -156,47 +161,70 @@ export default function ExploreScreen() {
       edges={['top', 'left', 'right']}
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
-        {/* Top Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomColor: theme.primaryDark }]}>
+        {/* Top Colored Header Band with Title, Loyalty & Cart, and 3 Brand Tabs */}
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+            },
+          ]}
+        >
           <View style={styles.headerTitleRow}>
-            <View>
-              <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>
-                Royal Culinary Menu
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={[styles.headerTitle, { color: theme.headerText }]} numberOfLines={1}>
+                {brandMeta.name} Menu
               </Text>
-              <Text style={[styles.headerSubtitle, { color: isVegOnly ? '#E8F8ED' : '#FCE8F0' }]}>
-                {isVegOnly
-                  ? 'Pure Vegetarian Awadhi & Hyderabadi Specialities'
-                  : 'Authentic Awadhi & Hyderabadi Dum Pukht Delights'}
+              <Text style={[styles.headerSubtitle, { color: theme.headerSubtext }]} numberOfLines={1}>
+                {isVegOnly ? `Pure Veg • ${brandMeta.tagline}` : brandMeta.tagline}
               </Text>
             </View>
-            <TouchableOpacity
-              style={[
-                styles.cartIconWrap,
-                { backgroundColor: '#FFFFFF' },
-              ]}
-              onPress={() => router.push('/cart' as any)}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="bag-handle" size={20} color={theme.primary} />
-              {cartItemCount > 0 && (
-                <View style={[styles.badge, { backgroundColor: isVegOnly ? Palette.veg.primaryDark : Palette.charcoal }]}>
-                  <Text style={styles.badgeText}>{cartItemCount}</Text>
-                </View>
-              )}
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <LoyaltyHeaderButton />
+              <TouchableOpacity
+                style={[
+                  styles.cartIconWrap,
+                  { backgroundColor: '#FFFFFF' },
+                ]}
+                onPress={() => router.push('/cart' as any)}
+                activeOpacity={0.7}
+              >
+                <Ionicons
+                  name="bag-handle"
+                  size={20}
+                  color={theme.statusBarStyle === 'dark' ? '#1C1917' : theme.primary}
+                />
+                {cartItemCount > 0 && (
+                  <View style={[styles.badge, { backgroundColor: theme.charcoal }]}>
+                    <Text style={styles.badgeText}>{cartItemCount}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
 
-          {/* Sticky Search & Veg Toggle Row (Side by side, no negative overflow) */}
+          {/* 3-Brand Tabs inside colored header */}
+          <BrandSwitcherBar
+            compact
+            onBrandChange={() => setSelectedCategory('all')}
+          />
+        </View>
+
+        {/* Smooth U-Shaped Curvy Header Edge */}
+        <HeaderCurveEdge height={30} />
+
+        {/* Search, Veg Toggle & Category Chips BELOW the Curvy Header */}
+        <View style={[styles.belowTabsSection, { backgroundColor: theme.background }]}>
           <View style={styles.searchRow}>
-            <View style={styles.searchBar}>
-              <Ionicons name="search" size={18} color={theme.primary} />
+            <View style={[styles.searchBar, { borderColor: theme.border, borderWidth: 1 }]}>
+              <Ionicons
+                name="search"
+                size={18}
+                color={theme.statusBarStyle === 'dark' ? '#1C1917' : theme.primary}
+              />
               <TextInput
                 style={styles.searchInput}
-                placeholder={
-                  isVegOnly
-                    ? 'Search veg biryani, paneer tikka...'
-                    : 'Search biryani, kebabs, curries...'
-                }
+                placeholder={`Search ${brandMeta.shortName} dishes...`}
                 placeholderTextColor="#9C938D"
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -219,7 +247,7 @@ export default function ExploreScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.categoryChips}
           >
-            {categories.map((cat) => (
+            {brandCategories.map((cat) => (
               <CategoryPill
                 key={cat.id}
                 category={cat}
@@ -476,8 +504,9 @@ export default function ExploreScreen() {
                 <Ionicons name="bag-handle" size={18} color="#FFFFFF" />
               </View>
               <View>
-                <Text style={styles.cartBarCount}>
-                  {cartItemCount} {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
+                <Text style={[styles.cartBarCount, { color: theme.primaryLight }]}>
+                  {brandMeta.shortName.toUpperCase()} • {cartItemCount}{' '}
+                  {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
                 </Text>
                 <Text style={styles.cartBarTotal}>₹{cartGrandTotal} plus taxes</Text>
               </View>
@@ -488,8 +517,10 @@ export default function ExploreScreen() {
               onPress={() => router.push('/cart' as any)}
               activeOpacity={0.85}
             >
-              <Text style={styles.cartBarCtaText}>View Cart</Text>
-              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+              <Text style={[styles.cartBarCtaText, { color: theme.floatingBarCtaText }]}>
+                View Cart
+              </Text>
+              <Ionicons name="arrow-forward" size={16} color={theme.floatingBarCtaText} />
             </TouchableOpacity>
           </View>
         )}
@@ -508,10 +539,12 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: Spacing.lg,
     paddingTop: Platform.OS === 'ios' ? 8 : 12,
-    paddingBottom: 14,
-    borderBottomLeftRadius: BorderRadius.lg,
-    borderBottomRightRadius: BorderRadius.lg,
-    ...Shadows.md,
+    paddingBottom: 0,
+  },
+  belowTabsSection: {
+    paddingHorizontal: Spacing.lg,
+    paddingTop: 12,
+    paddingBottom: 6,
   },
   headerTitleRow: {
     flexDirection: 'row',

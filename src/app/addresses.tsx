@@ -12,14 +12,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useUserStore } from '@/store/userStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
 import { useAppTheme } from '@/store/dietStore';
 import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 
 export default function SavedAddressesScreen() {
   const router = useRouter();
   const theme = useAppTheme();
-  const { addresses, selectedAddressId, selectAddress, addAddress, removeAddress } =
-    useUserStore();
+  const {
+    profile,
+    addresses,
+    selectedAddressId,
+    selectAddress,
+    addAddressRemote,
+    removeAddressRemote,
+  } = useUserStore();
+  const accessToken = useCustomerAuthStore((s) => s.accessToken);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [label, setLabel] = useState<'Home' | 'Office' | 'Other'>('Home');
@@ -30,28 +38,34 @@ export default function SavedAddressesScreen() {
   const [pincode, setPincode] = useState('226012');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!addressLine.trim()) {
       setErrorMsg('Please enter flat/house and street');
       return;
     }
     setErrorMsg('');
 
-    addAddress({
-      name: 'Aamir Nawab',
-      phone: '+91 99191 21513',
-      label,
-      addressLine: addressLine.trim(),
-      area: area.trim(),
-      city: city.trim(),
-      landmark: landmark.trim(),
-      pincode: pincode.trim(),
-      isDefault: true,
-    });
-
-    setAddressLine('');
-    setLandmark('');
-    setShowAddForm(false);
+    try {
+      await addAddressRemote(
+        {
+          name: profile.name || 'Customer',
+          phone: profile.phone || '',
+          label,
+          addressLine: addressLine.trim(),
+          area: area.trim(),
+          city: city.trim(),
+          landmark: landmark.trim(),
+          pincode: pincode.trim(),
+          isDefault: true,
+        },
+        accessToken
+      );
+      setAddressLine('');
+      setLandmark('');
+      setShowAddForm(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save address');
+    }
   };
 
   return (
@@ -61,16 +75,37 @@ export default function SavedAddressesScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: theme.headerBg,
+              borderBottomWidth: 1.5,
+              borderBottomColor: theme.headerBorder,
+            },
+          ]}
+        >
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
+            <Ionicons name="arrow-back" size={22} color={theme.headerText} />
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>Saved Addresses</Text>
+          <Text style={[styles.headerTitle, { color: theme.headerText }]}>
+            Saved Addresses
+          </Text>
           <TouchableOpacity
             onPress={() => setShowAddForm(!showAddForm)}
-            style={[styles.addBtn, { backgroundColor: 'rgba(255, 255, 255, 0.22)' }]}
+            style={[
+              styles.addBtn,
+              {
+                backgroundColor:
+                  theme.statusBarStyle === 'dark'
+                    ? 'rgba(28, 25, 23, 0.14)'
+                    : 'rgba(255, 255, 255, 0.22)',
+              },
+            ]}
           >
-            <Text style={[styles.addBtnText, { color: '#FFFFFF' }]}>{showAddForm ? 'Cancel' : '+ Add New'}</Text>
+            <Text style={[styles.addBtnText, { color: theme.headerText }]}>
+              {showAddForm ? 'Cancel' : '+ Add New'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -226,7 +261,7 @@ export default function SavedAddressesScreen() {
                 {addresses.length > 1 && (
                   <TouchableOpacity
                     style={styles.deleteBtn}
-                    onPress={() => removeAddress(addr.id)}
+                    onPress={() => void removeAddressRemote(addr.id, accessToken)}
                   >
                     <Ionicons name="trash-outline" size={18} color="#BA1A1A" />
                   </TouchableOpacity>

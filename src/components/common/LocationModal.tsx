@@ -16,6 +16,8 @@ import * as Location from 'expo-location';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
 import { deliveryZones } from '@/data/restaurantInfo';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useUserStore } from '@/store/userStore';
 import { DeliveryAddress } from '@/types/menu';
 
@@ -25,6 +27,8 @@ interface LocationModalProps {
 }
 
 export const LocationModal: React.FC<LocationModalProps> = ({ visible, onClose }) => {
+  const activeBrand = useBrandStore((s) => s.activeBrand);
+  const selectOutletForPincode = useCatalogStore((s) => s.selectOutletForPincode);
   const {
     addresses,
     selectedAddressId,
@@ -113,6 +117,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({ visible, onClose }
           landmark: 'GPS Detected Live Location',
           label: 'Home',
         });
+        void selectOutletForPincode(activeBrand, detectedPin);
       } else {
         // Fallback if reverse geocode is empty
         setCurrentLocationAddress({
@@ -123,6 +128,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({ visible, onClose }
           landmark: 'Accurate GPS Location',
           label: 'Home',
         });
+        void selectOutletForPincode(activeBrand, '226012');
       }
 
       onClose();

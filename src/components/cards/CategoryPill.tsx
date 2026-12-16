@@ -33,8 +33,8 @@ export const CategoryPill: React.FC<CategoryPillProps> = ({
         style={[
           styles.chipContainer,
           isSelected
-            ? [styles.chipSelected, { backgroundColor: theme.primary, borderColor: theme.primary }]
-            : styles.chipUnselected,
+            ? [styles.chipSelected, { backgroundColor: theme.pillActive, borderColor: theme.strongBorder }]
+            : [styles.chipUnselected, { backgroundColor: theme.card, borderColor: theme.border }],
         ]}
         onPress={() => onSelect(category.id)}
         activeOpacity={0.8}
@@ -42,13 +42,15 @@ export const CategoryPill: React.FC<CategoryPillProps> = ({
         <MaterialCommunityIcons
           name={category.icon as any}
           size={16}
-          color={isSelected ? '#FFFFFF' : theme.primary}
+          color={isSelected ? theme.pillActiveText : theme.primary}
           style={{ marginRight: 6 }}
         />
         <Text
           style={[
             styles.chipText,
-            isSelected ? styles.chipTextSelected : styles.chipTextUnselected,
+            isSelected
+              ? { color: theme.pillActiveText }
+              : { color: theme.textPrimary },
           ]}
         >
           {category.name}
@@ -67,8 +69,8 @@ export const CategoryPill: React.FC<CategoryPillProps> = ({
         style={[
           styles.imageWrap,
           isSelected
-            ? [styles.imageWrapSelected, { borderColor: theme.primary }]
-            : styles.imageWrapUnselected,
+            ? { backgroundColor: theme.primarySoft, borderColor: theme.strongBorder }
+            : { borderColor: theme.border, backgroundColor: theme.card },
         ]}
       >
         <Image
@@ -77,15 +79,15 @@ export const CategoryPill: React.FC<CategoryPillProps> = ({
           contentFit="cover"
         />
         {isSelected && (
-          <View style={[styles.selectedGlow, { backgroundColor: theme.primary }]}>
-            <MaterialCommunityIcons name="check" size={13} color="#FFFFFF" />
+          <View style={[styles.selectedGlow, { backgroundColor: theme.pillActive }]}>
+            <MaterialCommunityIcons name="check" size={13} color={theme.pillActiveText} />
           </View>
         )}
       </View>
       <Text
         style={[
           styles.avatarText,
-          isSelected && { color: theme.primary },
+          { color: isSelected ? (theme.brandId === 'crave-it' ? theme.textPrimary : theme.primary) : theme.textPrimary },
         ]}
         numberOfLines={1}
       >

@@ -34,6 +34,9 @@ interface AnimatedTabButtonProps {
   isActive: boolean;
   onPress: () => void;
   activeColor: string;
+  activeIconColor: string;
+  inactiveIconColor: string;
+  inactiveLabelColor: string;
 }
 
 const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
@@ -41,6 +44,9 @@ const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
   isActive,
   onPress,
   activeColor,
+  activeIconColor,
+  inactiveIconColor,
+  inactiveLabelColor,
 }) => {
   const activeProgress = useSharedValue(isActive ? 1 : 0);
   const iconScale = useSharedValue(1);
@@ -93,12 +99,12 @@ const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
           ]}
         />
 
-        {/* Animated Icon (White when active, Charcoal #363744 when inactive) */}
+        {/* Animated Icon */}
         <Animated.View style={iconAnimatedStyle}>
           <Ionicons
             name={isActive ? tab.iconActive : tab.iconInactive}
             size={20}
-            color={isActive ? '#FFFFFF' : Palette.charcoal}
+            color={isActive ? activeIconColor : inactiveIconColor}
           />
         </Animated.View>
 
@@ -117,13 +123,12 @@ const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
         ) : null}
       </View>
 
-      {/* Label: Active color #E36B9A when selected, Text Secondary #85838B when inactive */}
       <Animated.Text
         style={[
           styles.tabLabel,
           isActive
             ? [styles.tabLabelActive, { color: activeColor }]
-            : styles.tabLabelInactive,
+            : [styles.tabLabelInactive, { color: inactiveLabelColor }],
           labelAnimatedStyle,
         ]}
       >
@@ -186,7 +191,15 @@ export const BottomTabBar: React.FC = () => {
       ]}
       pointerEvents="box-none"
     >
-      <View style={styles.capsule}>
+      <View
+        style={[
+          styles.capsule,
+          {
+            backgroundColor: theme.tabBarBg,
+            borderColor: theme.border,
+          },
+        ]}
+      >
         {tabs.map((tab) => {
           const isActive =
             tab.route === '/'
@@ -199,6 +212,9 @@ export const BottomTabBar: React.FC = () => {
               tab={tab}
               isActive={isActive}
               activeColor={theme.tabActive}
+              activeIconColor={theme.tabActiveIconColor}
+              inactiveIconColor={theme.tabInactive}
+              inactiveLabelColor={theme.tabInactiveLabel}
               onPress={() => {
                 if (pathname !== tab.route) {
                   router.push(tab.route as any);

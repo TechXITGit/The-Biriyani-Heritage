@@ -1,11 +1,18 @@
 import { OrderAgainIcon } from '@/components/common/OrderAgainIcon';
 import { VegIndicator } from '@/components/common/VegIndicator';
+import { BrandSwitcherBar } from '@/components/common/BrandSwitcherBar';
+import { HeaderCurveEdge } from '@/components/common/HeaderCurveEdge';
 import { Palette, BorderRadius, Colors, Shadows, Spacing, Typography } from '@/constants/theme';
-import { useCartStore } from '@/store/cartStore';
+import { BRAND_META } from '@/constants/brandThemes';
+import { useCartStore, useBrandCart } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
+import { useLoyaltyProgress } from '@/store/loyaltyStore';
 import { useAppTheme } from '@/store/dietStore';
 import { useOrderStore } from '@/store/orderStore';
 import { useUserStore } from '@/store/userStore';
-import { Order } from '@/types/menu';
+import { BrandId, Order } from '@/types/menu';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
@@ -24,29 +31,44 @@ export default function CartScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
   const theme = useAppTheme();
+  const activeBrand = useBrandStore((s) => s.activeBrand);
+  const setActiveBrand = useBrandStore((s) => s.setActiveBrand);
+  const brandMeta = BRAND_META[activeBrand];
+  const loyalty = useLoyaltyProgress();
+
   const {
     items,
     appliedCoupon,
     couponDiscount,
     deliveryInstruction,
+    itemCount,
+    itemTotal,
+    deliveryCharge,
+    taxes,
+    grandTotal,
+    isQuoting,
+    quoteError,
+    priceChangedCount,
+    soldOutNames,
+  } = useBrandCart();
+
+  const {
     setDeliveryInstruction,
     updateQuantity,
-    removeFromCart,
     clearCart,
-    applyCoupon,
+    applyServerCoupon,
     removeCoupon,
+    removeUnavailableItems,
+    refreshQuote,
     addToCart,
-    getItemTotal,
-    getDeliveryCharge,
-    getTaxes,
-    getGrandTotal,
-    getItemCount,
   } = useCartStore();
 
+  const activeOutletId = useCatalogStore((s) => s.getActiveOutlet(activeBrand)?.id ?? null);
+  const brandOffers = useCatalogStore((s) => s.brands[activeBrand]?.offers ?? []);
+  const accessToken = useCustomerAuthStore((s) => s.accessToken);
   const { orders } = useOrderStore();
   const selectedAddress = useUserStore((state) => state.getSelectedAddress());
 
-  // Active view tab: 'current' (active cart) or 'reorder' (previous orders)
   const [activeTab, setActiveTab] = useState<'current' | 'reorder'>(
     params.tab === 'reorder' ? 'reorder' : 'current'
   );
@@ -62,28 +84,51 @@ export default function CartScreen() {
     }
   }, [params.tab]);
 
-  const itemTotal = getItemTotal();
-  const deliveryCharge = getDeliveryCharge();
-  const taxes = getTaxes();
-  const grandTotal = getGrandTotal();
-  const itemCount = getItemCount();
+  const isFreeOrder = loyalty.isNinthOrderFree && itemCount > 0;
+  React.useEffect(() => {
+    if (items.length > 0 && activeOutletId) {
+      void refreshQuote({
+        brandId: activeBrand,
+        outletId: activeOutletId,
+        applyLoyaltyReward: isFreeOrder,
+        accessToken,
+      });
+    }
+  }, [activeBrand, activeOutletId, items, appliedCoupon, isFreeOrder, accessToken, refreshQuote]);
 
-  const handleApplyCoupon = () => {
-    if (!couponInput.trim()) return;
-    const ok = applyCoupon(couponInput.trim());
-    if (ok) {
+  const finalPayable = isFreeOrder ? 0 : grandTotal;
+  const couponPlaceholder =
+    brandOffers[0]?.internal_code
+      ? `Enter promo code (e.g. ${brandOffers[0].internal_code})`
+      : 'Enter promo code';
+
+  const handleApplyCoupon = async (explicitCode?: string) => {
+    const codeToTry = (explicitCode ?? couponInput).trim();
+    if (!codeToTry) return;
+    const res = await applyServerCoupon({
+      code: codeToTry,
+      brandId: activeBrand,
+      outletId: activeOutletId,
+      applyLoyaltyReward: isFreeOrder,
+      accessToken,
+    });
+    if (res.ok) {
       setCouponError('');
       setCouponInput('');
     } else {
-      setCouponError('Invalid coupon or minimum order value not reached.');
+      setCouponError(res.message);
     }
   };
 
   const handleReorderOrder = (order: Order) => {
+    const orderBrand: BrandId = order.brandId || 'tbh';
+    setActiveBrand(orderBrand);
     order.items.forEach((it) => {
-      addToCart(it.dish, it.portion, it.quantity);
+      addToCart(it.dish, it.portion, it.quantity, orderBrand);
     });
-    setReorderSuccessMsg(`Added ${order.items.length} items from #${order.orderNumber} to cart!`);
+    setReorderSuccessMsg(
+      `Added ${order.items.length} items from #${order.orderNumber} to ${BRAND_META[orderBrand].shortName} cart!`
+    );
     setActiveTab('current');
     setTimeout(() => setReorderSuccessMsg(''), 4000);
   };
@@ -95,25 +140,57 @@ export default function CartScreen() {
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
         {/* Top Header */}
-        <View style={[styles.header, { backgroundColor: theme.headerBg, borderBottomWidth: 1, borderBottomColor: theme.primaryDark }]}>
-          <View style={styles.headerLeft}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-              <Ionicons name="arrow-back" size={22} color="#FFFFFF" />
-            </TouchableOpacity>
-            <View>
-              <Text style={[styles.headerTitle, { color: '#FFFFFF' }]}>Your Feast & Orders</Text>
-              <Text style={[styles.headerSubtitle, { color: theme.headerSubtext }]}>
-                {itemCount} {itemCount === 1 ? 'item' : 'items'} in cart • The Biryani Heritage
-              </Text>
+        <View
+          style={[
+            styles.headerWrap,
+            {
+              backgroundColor: theme.headerBg,
+            },
+          ]}
+        >
+          <View style={[styles.header, { marginBottom: 10 }]}>
+            <View style={styles.headerLeft}>
+              <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+                <Ionicons name="arrow-back" size={22} color={theme.headerText} />
+              </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.headerTitle, { color: theme.headerText }]}
+                  numberOfLines={1}
+                >
+                  {brandMeta.shortName} Cart
+                </Text>
+                <Text
+                  style={[styles.headerSubtitle, { color: theme.headerSubtext }]}
+                  numberOfLines={1}
+                >
+                  {itemCount} {itemCount === 1 ? 'item' : 'items'} • {brandMeta.name}
+                </Text>
+              </View>
             </View>
+
+            {items.length > 0 && activeTab === 'current' && (
+              <TouchableOpacity
+                onPress={() => clearCart(activeBrand)}
+                style={[
+                  styles.clearBtn,
+                  {
+                    backgroundColor:
+                      theme.statusBarStyle === 'dark'
+                        ? 'rgba(28, 25, 23, 0.14)'
+                        : 'rgba(255, 255, 255, 0.22)',
+                  },
+                ]}
+              >
+                <Text style={[styles.clearText, { color: theme.headerText }]}>Clear</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
-          {items.length > 0 && activeTab === 'current' && (
-            <TouchableOpacity onPress={clearCart} style={[styles.clearBtn, { backgroundColor: 'rgba(255, 255, 255, 0.22)' }]}>
-              <Text style={[styles.clearText, { color: '#FFFFFF' }]}>Clear</Text>
-            </TouchableOpacity>
-          )}
+          <BrandSwitcherBar compact />
         </View>
+
+        <HeaderCurveEdge height={28} />
 
         {/* Tab Switcher: Current Feast vs Reorder Past Orders */}
         <View style={[styles.tabSelectorBar, { borderBottomColor: Palette.border }]}>
@@ -196,18 +273,22 @@ export default function CartScreen() {
                     color={theme.accentGold}
                   />
                 </View>
-                <Text style={styles.emptyTitle}>Your Royal Cart is Empty</Text>
+                <Text style={styles.emptyTitle}>
+                  Your {brandMeta.shortName} Cart is Empty
+                </Text>
                 <Text style={styles.emptyDesc}>
-                  Good food is always cooking at Biryani Heritage! Explore our
-                  slow-cooked Dum Biryanis, juicy Kebabs and rich curries.
+                  Good food is always cooking at {brandMeta.name}! Each brand keeps its
+                  own separate cart so you can order cleanly.
                 </Text>
                 <TouchableOpacity
                   style={[styles.exploreBtn, { backgroundColor: theme.primary }]}
                   onPress={() => router.push('/explore' as any)}
                   activeOpacity={0.85}
                 >
-                  <Text style={styles.exploreBtnText}>Explore Royal Menu</Text>
-                  <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+                  <Text style={[styles.exploreBtnText, { color: theme.primaryText }]}>
+                    Explore {brandMeta.shortName} Menu
+                  </Text>
+                  <Ionicons name="arrow-forward" size={16} color={theme.primaryText} />
                 </TouchableOpacity>
               </View>
 
@@ -281,6 +362,42 @@ export default function CartScreen() {
                 </View>
               </View>
 
+              {/* Stale / Sold Out / Price Sync Banner */}
+              {(soldOutNames.length > 0 || priceChangedCount > 0 || quoteError) && (
+                <View
+                  style={{
+                    backgroundColor: '#FEF2F2',
+                    borderColor: '#FCA5A5',
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    padding: 12,
+                    gap: 6,
+                  }}
+                >
+                  {soldOutNames.length > 0 && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <Text style={{ color: '#991B1B', fontSize: 12, fontWeight: '600', flex: 1 }}>
+                        Unavailable at selected outlet: {soldOutNames.join(', ')}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => removeUnavailableItems(activeBrand)}
+                        style={{ backgroundColor: '#991B1B', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {priceChangedCount > 0 && (
+                    <Text style={{ color: '#92400E', fontSize: 12 }}>
+                      {priceChangedCount} item price(s) were synced with the live kitchen menu.
+                    </Text>
+                  )}
+                  {quoteError ? (
+                    <Text style={{ color: '#991B1B', fontSize: 12 }}>{quoteError}</Text>
+                  ) : null}
+                </View>
+              )}
+
               {/* Cart Items List */}
               <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>ITEMS IN YOUR ROYAL FEAST</Text>
@@ -303,16 +420,16 @@ export default function CartScreen() {
                     <View style={styles.qtyControl}>
                       <TouchableOpacity
                         style={styles.qtyBtn}
-                        onPress={() => updateQuantity(item.id, item.quantity - 1)}
+                        onPress={() => updateQuantity(item.id, item.quantity - 1, activeBrand)}
                       >
-                        <Ionicons name="remove" size={14} color={theme.primary} />
+                        <Ionicons name="remove" size={14} color={theme.textPrimary} />
                       </TouchableOpacity>
                       <Text style={styles.qtyText}>{item.quantity}</Text>
                       <TouchableOpacity
                         style={styles.qtyBtn}
-                        onPress={() => updateQuantity(item.id, item.quantity + 1)}
+                        onPress={() => updateQuantity(item.id, item.quantity + 1, activeBrand)}
                       >
-                        <Ionicons name="add" size={14} color={theme.primary} />
+                        <Ionicons name="add" size={14} color={theme.textPrimary} />
                       </TouchableOpacity>
                     </View>
 
@@ -336,11 +453,51 @@ export default function CartScreen() {
                   />
                   <TextInput
                     style={styles.instructionInput}
-                    placeholder="e.g. Leave with guard, ring bell, extra onions..."
+                    placeholder="e.g. Leave with guard, ring bell, extra chutney..."
                     placeholderTextColor="#9C938D"
                     value={deliveryInstruction}
-                    onChangeText={setDeliveryInstruction}
+                    onChangeText={(txt) => setDeliveryInstruction(txt, activeBrand)}
                   />
+                </View>
+              </View>
+
+              {/* 9th Order FREE Loyalty Card */}
+              <View
+                style={[
+                  styles.loyaltyCartCard,
+                  isFreeOrder
+                    ? { backgroundColor: '#E8F5E9', borderColor: '#16A34A' }
+                    : { backgroundColor: theme.primarySoft, borderColor: theme.border },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={isFreeOrder ? 'party-popper' : 'gift-outline'}
+                  size={22}
+                  color={isFreeOrder ? '#16A34A' : theme.primaryDark}
+                />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text
+                    style={[
+                      styles.loyaltyCartTitle,
+                      { color: isFreeOrder ? '#15803D' : theme.textPrimary },
+                    ]}
+                  >
+                    {isFreeOrder
+                      ? '🎉 9th Order FREE Reward Applied!'
+                      : `Loyalty Progress: ${loyalty.completedInCycle}/8 Orders`}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.loyaltyCartSub,
+                      { color: isFreeOrder ? '#166534' : theme.textSecondary },
+                    ]}
+                  >
+                    {isFreeOrder
+                      ? 'You completed 8 orders — this entire 9th order is 100% FREE (₹0)!'
+                      : `Complete ${loyalty.remainingToFree} more order${
+                          loyalty.remainingToFree === 1 ? '' : 's'
+                        } across TBH, Crave It or Bawaal Foods for a FREE 9th order.`}
+                  </Text>
                 </View>
               </View>
 
@@ -361,11 +518,14 @@ export default function CartScreen() {
                           '{appliedCoupon}' APPLIED
                         </Text>
                         <Text style={styles.appliedSavings}>
-                          You save ₹{couponDiscount} on this royal feast!
+                          You save ₹{couponDiscount} on this order!
                         </Text>
                       </View>
                     </View>
-                    <TouchableOpacity onPress={removeCoupon} style={styles.removeCouponBtn}>
+                    <TouchableOpacity
+                      onPress={() => removeCoupon(activeBrand)}
+                      style={styles.removeCouponBtn}
+                    >
                       <Text style={styles.removeCouponText}>Remove</Text>
                     </TouchableOpacity>
                   </View>
@@ -374,7 +534,7 @@ export default function CartScreen() {
                     <View style={styles.couponInputRow}>
                       <TextInput
                         style={styles.couponInput}
-                        placeholder="Enter coupon code (ROYAL50 / DUMFEAST)"
+                        placeholder={couponPlaceholder}
                         placeholderTextColor="#9C938D"
                         value={couponInput}
                         onChangeText={(t) => {
@@ -385,21 +545,54 @@ export default function CartScreen() {
                       />
                       <TouchableOpacity
                         style={[styles.applyBtn, { backgroundColor: theme.primary }]}
-                        onPress={handleApplyCoupon}
+                        onPress={() => void handleApplyCoupon()}
+                        disabled={isQuoting}
                       >
-                        <Text style={styles.applyBtnText}>Apply</Text>
+                        <Text style={[styles.applyBtnText, { color: theme.primaryText }]}>
+                          {isQuoting ? '...' : 'Apply'}
+                        </Text>
                       </TouchableOpacity>
                     </View>
                     {couponError ? (
                       <Text style={styles.couponErrorText}>{couponError}</Text>
                     ) : null}
+                    {brandOffers.length > 0 && (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        style={{ marginTop: 10 }}
+                      >
+                        {brandOffers.slice(0, 6).map((offer) => (
+                          <TouchableOpacity
+                            key={offer.id}
+                            onPress={() => void handleApplyCoupon(offer.internal_code)}
+                            style={{
+                              borderWidth: 1,
+                              borderStyle: 'dashed',
+                              borderColor: theme.strongBorder,
+                              backgroundColor: theme.primarySoft,
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                              borderRadius: 8,
+                              marginRight: 8,
+                            }}
+                          >
+                            <Text style={{ color: theme.primaryDark, fontSize: 11, fontWeight: '700' }}>
+                              {offer.internal_code}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    )}
                   </View>
                 )}
               </View>
 
               {/* Bill Details Breakdown */}
               <View style={styles.sectionCard}>
-                <Text style={styles.sectionTitle}>ROYAL BILL BREAKDOWN</Text>
+                <Text style={styles.sectionTitle}>
+                  {brandMeta.shortName.toUpperCase()} BILL BREAKDOWN
+                </Text>
 
                 <View style={styles.billRow}>
                   <Text style={styles.billLabel}>Item Total</Text>
@@ -420,31 +613,51 @@ export default function CartScreen() {
                 <View style={styles.billRow}>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <Text style={styles.billLabel}>Delivery Fee</Text>
-                    {deliveryCharge === 0 && (
+                    {(deliveryCharge === 0 || isFreeOrder) && (
                       <View style={styles.freeBadge}>
-                        <Text style={styles.freeBadgeText}>FREE OVER ₹499</Text>
+                        <Text style={styles.freeBadgeText}>
+                          {isFreeOrder ? '9TH ORDER FREE' : 'FREE OVER ₹499'}
+                        </Text>
                       </View>
                     )}
                   </View>
                   <Text style={styles.billValue}>
-                    {deliveryCharge === 0 ? 'FREE' : `₹${deliveryCharge}`}
+                    {deliveryCharge === 0 || isFreeOrder ? 'FREE' : `₹${deliveryCharge}`}
                   </Text>
                 </View>
 
                 <View style={styles.billRow}>
                   <Text style={styles.billLabel}>Taxes & Restaurant Charges (5% GST)</Text>
-                  <Text style={styles.billValue}>₹{taxes}</Text>
+                  <Text style={styles.billValue}>{isFreeOrder ? '₹0' : `₹${taxes}`}</Text>
                 </View>
+
+                {isFreeOrder && (
+                  <View style={styles.billRow}>
+                    <Text style={[styles.billLabel, { color: '#15803D', fontWeight: '700' }]}>
+                      🎉 9th Order Free Loyalty Reward
+                    </Text>
+                    <Text style={[styles.billValue, { color: '#15803D', fontWeight: '700' }]}>
+                      -₹{grandTotal}
+                    </Text>
+                  </View>
+                )}
 
                 <View style={styles.billDivider} />
 
                 <View style={styles.grandTotalRow}>
                   <View>
                     <Text style={styles.grandTotalLabel}>GRAND TOTAL</Text>
-                    <Text style={styles.grandTotalSub}>Inclusive of all taxes</Text>
+                    <Text style={styles.grandTotalSub}>
+                      {isFreeOrder ? '100% Free Reward Order' : 'Inclusive of all taxes'}
+                    </Text>
                   </View>
-                  <Text style={[styles.grandTotalValue, { color: theme.primary }]}>
-                    ₹{grandTotal}
+                  <Text
+                    style={[
+                      styles.grandTotalValue,
+                      { color: isFreeOrder ? '#15803D' : theme.textPrimary },
+                    ]}
+                  >
+                    ₹{finalPayable}
                   </Text>
                 </View>
               </View>
@@ -554,19 +767,40 @@ export default function CartScreen() {
         {activeTab === 'current' && items.length > 0 && (
           <View style={styles.checkoutBar}>
             <View style={styles.checkoutBarLeft}>
-              <Text style={styles.checkoutBarTotalLabel}>TOTAL PAYABLE</Text>
-              <Text style={[styles.checkoutBarTotal, { color: theme.primary }]}>
-                ₹{grandTotal}
+              <Text style={styles.checkoutBarTotalLabel}>
+                {isFreeOrder ? '9TH ORDER FREE' : 'TOTAL PAYABLE'}
+              </Text>
+              <Text
+                style={[
+                  styles.checkoutBarTotal,
+                  { color: isFreeOrder ? '#15803D' : theme.textPrimary },
+                ]}
+              >
+                ₹{finalPayable}
               </Text>
             </View>
 
             <TouchableOpacity
-              style={[styles.checkoutBtn, { backgroundColor: theme.primary }]}
+              style={[
+                styles.checkoutBtn,
+                { backgroundColor: isFreeOrder ? '#16A34A' : theme.primary },
+              ]}
               onPress={() => router.push('/checkout' as any)}
               activeOpacity={0.85}
             >
-              <Text style={styles.checkoutBtnText}>Proceed to Checkout</Text>
-              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+              <Text
+                style={[
+                  styles.checkoutBtnText,
+                  { color: isFreeOrder ? '#FFFFFF' : theme.primaryText },
+                ]}
+              >
+                {isFreeOrder ? 'Claim Free Order' : 'Proceed to Checkout'}
+              </Text>
+              <Ionicons
+                name="arrow-forward"
+                size={16}
+                color={isFreeOrder ? '#FFFFFF' : theme.primaryText}
+              />
             </TouchableOpacity>
           </View>
         )}
@@ -582,14 +816,31 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
+  headerWrap: {
     paddingHorizontal: Spacing.lg,
     paddingTop: Platform.OS === 'ios' ? 8 : 12,
-    paddingBottom: 14,
+    paddingBottom: 0,
+  },
+  header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    ...Shadows.md,
+  },
+  loyaltyCartCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1.5,
+  },
+  loyaltyCartTitle: {
+    fontSize: Typography.sizes.sm,
+    fontWeight: Typography.weights.bold,
+  },
+  loyaltyCartSub: {
+    fontSize: 11,
+    marginTop: 2,
+    lineHeight: 16,
   },
   headerLeft: {
     flexDirection: 'row',

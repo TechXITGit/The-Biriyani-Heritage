@@ -2,7 +2,12 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Palette, Typography, BorderRadius, Shadows } from '@/constants/theme';
-import { useCartStore } from '@/store/cartStore';
+import { useCartStore, useBrandCart } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
+import { useCustomerAuthStore } from '@/store/customerAuthStore';
+import { useLoyaltyProgress } from '@/store/loyaltyStore';
+import { useAppTheme } from '@/store/dietStore';
 
 interface OfferCardProps {
   code: string;
@@ -19,49 +24,76 @@ export const OfferCard: React.FC<OfferCardProps> = ({
   minOrder,
   onApply,
 }) => {
-  const appliedCoupon = useCartStore((state) => state.appliedCoupon);
-  const applyCoupon = useCartStore((state) => state.applyCoupon);
+  const theme = useAppTheme();
+  const activeBrand = useBrandStore((s) => s.activeBrand);
+  const outletId = useCatalogStore((s) => s.getActiveOutlet(activeBrand)?.id ?? null);
+  const accessToken = useCustomerAuthStore((s) => s.accessToken);
+  const loyalty = useLoyaltyProgress();
+  const { appliedCoupon } = useBrandCart();
+  const applyServerCoupon = useCartStore((state) => state.applyServerCoupon);
   const removeCoupon = useCartStore((state) => state.removeCoupon);
 
   const isApplied = appliedCoupon === code;
 
-  const handleToggle = () => {
+  const handleToggle = async () => {
     if (isApplied) {
       removeCoupon();
     } else {
-      const success = applyCoupon(code);
-      if (onApply) onApply();
+      const res = await applyServerCoupon({
+        code,
+        brandId: activeBrand,
+        outletId,
+        applyLoyaltyReward: loyalty.isNinthOrderFree,
+        accessToken,
+      });
+      if (res.ok && onApply) onApply();
     }
   };
    
   return (
-    <View style={[styles.card, isApplied && styles.cardApplied]}>
-      <View style={styles.leftBorder} />
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: theme.card, borderColor: theme.border },
+        isApplied && { borderColor: theme.strongBorder, backgroundColor: theme.primarySoft },
+      ]}
+    >
+      <View style={[styles.leftBorder, { backgroundColor: theme.primary }]} />
 
       <View style={styles.content}>
         <View style={styles.topRow}>
-          <View style={styles.codeWrap}>
+          <View style={[styles.codeWrap, { backgroundColor: theme.primarySoft }]}>
             <MaterialCommunityIcons
               name="ticket-percent-outline"
               size={14}
-              color={Palette.primary}
+              color={theme.primaryDark}
             />
-            <Text style={styles.codeText}>{code}</Text>
+            <Text style={[styles.codeText, { color: theme.primaryDark }]}>{code}</Text>
           </View>
           <TouchableOpacity
-            style={[styles.applyBtn, isApplied && styles.appliedBtn]}
+            style={[
+              styles.applyBtn,
+              { borderColor: theme.strongBorder },
+              isApplied && { backgroundColor: theme.pillActive, borderColor: theme.strongBorder },
+            ]}
             onPress={handleToggle}
             activeOpacity={0.8}
           >
-            <Text style={[styles.applyBtnText, isApplied && styles.appliedBtnText]}>
+            <Text
+              style={[
+                styles.applyBtnText,
+                { color: theme.textPrimary },
+                isApplied && { color: theme.pillActiveText },
+              ]}
+            >
               {isApplied ? 'APPLIED' : 'APPLY'}
             </Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.desc}>{description}</Text>
-        <Text style={styles.minOrder}>{minOrder}</Text>
+        <Text style={[styles.title, { color: theme.textPrimary }]}>{title}</Text>
+        <Text style={[styles.desc, { color: theme.textSecondary }]}>{description}</Text>
+        <Text style={[styles.minOrder, { color: theme.textSecondary }]}>{minOrder}</Text>
       </View>
     </View>
   );

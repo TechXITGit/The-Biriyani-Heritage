@@ -2,26 +2,32 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
-import { Palette, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
-import { useCartStore } from '@/store/cartStore';
+import { Palette, Typography, Spacing, Shadows } from '@/constants/theme';
+import { BrandId } from '@/types/menu';
+import { useBrandCart } from '@/store/cartStore';
 import { useUserStore } from '@/store/userStore';
 import { useDietStore, useAppTheme } from '@/store/dietStore';
 import { SearchBar } from '@/components/common/SearchBar';
 import { VegToggle } from '@/components/common/VegToggle';
+import { BrandSwitcherBar } from '@/components/common/BrandSwitcherBar';
+import { LoyaltyHeaderButton } from '@/components/common/LoyaltyBanner';
+import { HeaderCurveEdge } from '@/components/common/HeaderCurveEdge';
 
 interface HeaderProps {
   onLocationPress?: () => void;
   showSearchRow?: boolean;
+  onBrandChange?: (brand: BrandId) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onLocationPress,
   showSearchRow = false,
+  onBrandChange,
 }) => {
   const router = useRouter();
   const isVegOnly = useDietStore((state) => state.isVegOnly);
   const theme = useAppTheme();
-  const cartCount = useCartStore((state) => state.getItemCount());
+  const { itemCount: cartCount } = useBrandCart();
   const selectedAddress = useUserStore((state) => state.getSelectedAddress());
 
   const locationTitle = selectedAddress
@@ -32,111 +38,120 @@ export const Header: React.FC<HeaderProps> = ({
     ? selectedAddress.addressLine
     : 'Opp. Shakuntalam Hotel, Lucknow';
 
-  return (
-    <View
-      style={[
-        styles.safeContainer,
-        {
-          backgroundColor: theme.primary,
-          borderBottomColor: theme.primaryDark,
-        },
-      ]}
-    >
-      {/* Top Location and Actions Row */}
-      <View style={styles.topRow}>
-        {/* Brand Logo & Location */}
-        <View style={styles.locationContainer}>
-          <TouchableOpacity
-            style={styles.locationButton}
-            onPress={onLocationPress}
-            activeOpacity={0.7}
-          >
-            <View
-              style={[
-                styles.locationIconWrap,
-                {
-                  backgroundColor: 'rgba(255, 255, 255, 0.22)',
-                },
-              ]}
-            >
-              <Ionicons
-                name="location"
-                size={18}
-                color="#FFFFFF"
-              />
-            </View>
-            <View style={styles.locationTextWrap}>
-              <View style={styles.locationTitleRow}>
-                <Text
-                  style={[
-                    styles.locationTitle,
-                    { color: '#FFFFFF' },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {locationTitle}
-                </Text>
-                <MaterialCommunityIcons
-                  name="chevron-down"
-                  size={18}
-                  color="#FFFFFF"
-                />
-              </View>
-              <Text
-                style={[
-                  styles.locationSubtitle,
-                  {
-                    color: isVegOnly ? '#E8F8ED' : '#FCE8F0',
-                  },
-                ]}
-                numberOfLines={1}
-              >
-                {locationSubtitle}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
+  const isLightHeader = theme.statusBarStyle === 'dark';
 
-        {/* Right Actions: ETA, Cart Button */}
-        <View style={styles.actionsRow}>
-          {/* Cart Icon with Live Badge */}
-          <TouchableOpacity
-            style={[
-              styles.iconCircle,
-              {
-                backgroundColor: '#FFFFFF',
-                borderColor: 'rgba(255, 255, 255, 0.4)',
-              },
-            ]}
-            onPress={() => router.push({ pathname: '/cart', params: { tab: 'current' } } as any)}
-            activeOpacity={0.7}
-          >
-            <Ionicons
-              name="bag-handle"
-              size={18}
-              color={theme.primary}
-            />
-            {cartCount > 0 && (
+  return (
+    <View style={styles.outerWrap}>
+      {/* Top Colored Header Band: Location + Fancy FREE Reward Icon + Bag + 3 Brand Tabs */}
+      <View
+        style={[
+          styles.topColoredBand,
+          {
+            backgroundColor: theme.headerBg,
+          },
+        ]}
+      >
+        {/* Location & Top-Right Actions Row */}
+        <View style={styles.topRow}>
+          <View style={styles.locationContainer}>
+            <TouchableOpacity
+              style={styles.locationButton}
+              onPress={onLocationPress}
+              activeOpacity={0.7}
+            >
               <View
                 style={[
-                  styles.badge,
+                  styles.locationIconWrap,
                   {
-                    backgroundColor: isVegOnly
-                      ? Palette.veg.primaryDark
-                      : Palette.charcoal,
+                    backgroundColor: isLightHeader
+                      ? 'rgba(28, 25, 23, 0.12)'
+                      : 'rgba(255, 255, 255, 0.22)',
                   },
                 ]}
               >
-                <Text style={styles.badgeText}>{cartCount}</Text>
+                <Ionicons name="location" size={18} color={theme.headerText} />
               </View>
-            )}
-          </TouchableOpacity>
+              <View style={styles.locationTextWrap}>
+                <View style={styles.locationTitleRow}>
+                  <Text
+                    style={[styles.locationTitle, { color: theme.headerText }]}
+                    numberOfLines={1}
+                  >
+                    {locationTitle}
+                  </Text>
+                  <MaterialCommunityIcons
+                    name="chevron-down"
+                    size={18}
+                    color={theme.headerText}
+                  />
+                </View>
+                <Text
+                  style={[styles.locationSubtitle, { color: theme.headerSubtext }]}
+                  numberOfLines={1}
+                >
+                  {locationSubtitle}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          {/* Right Actions: Fancy FREE Loyalty Icon + Brand Cart Button */}
+          <View style={styles.actionsRow}>
+            <LoyaltyHeaderButton />
+
+            <TouchableOpacity
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: '#FFFFFF',
+                  borderColor: isLightHeader ? '#1C1917' : 'rgba(255, 255, 255, 0.45)',
+                },
+              ]}
+              onPress={() =>
+                router.push({ pathname: '/cart', params: { tab: 'current' } } as any)
+              }
+              activeOpacity={0.7}
+            >
+              <Ionicons
+                name="bag-handle"
+                size={18}
+                color={isLightHeader ? '#1C1917' : theme.primary}
+              />
+              {cartCount > 0 && (
+                <View
+                  style={[
+                    styles.badge,
+                    {
+                      backgroundColor: isVegOnly
+                        ? Palette.veg.primaryDark
+                        : theme.charcoal,
+                    },
+                  ]}
+                >
+                  <Text style={styles.badgeText}>{cartCount}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
+
+        {/* 3-Brand Switcher Tabs (TBH | Crave It | Bawaal Foods) */}
+        <BrandSwitcherBar onBrandChange={onBrandChange} />
       </View>
 
-      {/* Optional Integrated Search & Veg Toggle Row */}
+      {/* Smooth U-Shaped Curvy Bottom Border transitioning from Header into Page Background */}
+      <HeaderCurveEdge height={34} />
+
+      {/* Search Bar & Veg Toggle Positioned BELOW the Tilted Curvy Header */}
       {showSearchRow && (
-        <View style={styles.searchRow}>
+        <View
+          style={[
+            styles.searchSection,
+            {
+              backgroundColor: theme.background,
+            },
+          ]}
+        >
           <View style={styles.searchBarFlex}>
             <SearchBar isClickableOnly />
           </View>
@@ -148,19 +163,19 @@ export const Header: React.FC<HeaderProps> = ({
 };
 
 const styles = StyleSheet.create({
-  safeContainer: {
+  outerWrap: {
+    width: '100%',
+  },
+  topColoredBand: {
     paddingHorizontal: Spacing.lg,
-    paddingTop: Platform.OS === 'ios' ? 8 : 12,
-    paddingBottom: 14,
-    borderBottomLeftRadius: BorderRadius.xl,
-    borderBottomRightRadius: BorderRadius.xl,
-    borderBottomWidth: 1,
-    ...Shadows.sm,
+    paddingTop: Platform.OS === 'ios' ? 8 : 10,
+    paddingBottom: 2,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 10,
   },
   locationContainer: {
     flex: 1,
@@ -200,26 +215,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  etaPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: BorderRadius.pill,
-    gap: 4,
-    borderWidth: 1,
-  },
-  etaText: {
-    fontSize: Typography.sizes.xs,
-    fontWeight: Typography.weights.bold,
-  },
   iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
+    borderWidth: 1.5,
     position: 'relative',
     ...Shadows.sm,
   },
@@ -241,10 +243,12 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: Typography.weights.extraBold,
   },
-  searchRow: {
+  searchSection: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 12,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: 6,
+    paddingBottom: 8,
     gap: 10,
   },
   searchBarFlex: {

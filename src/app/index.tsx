@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -10,23 +10,30 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { Header } from '@/components/common/Header';
 import { BannerCarousel } from '@/components/cards/BannerCarousel';
 import { CategoryPill } from '@/components/cards/CategoryPill';
 import { FoodCardVertical } from '@/components/cards/FoodCardVertical';
 import { FoodCardHorizontal } from '@/components/cards/FoodCardHorizontal';
 import { LocationModal } from '@/components/common/LocationModal';
-import { categories } from '@/data/categories';
-import { allDishes } from '@/data/menuData';
-import { CategoryId, Dish } from '@/types/menu';
-import { Palette, Colors, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
-import { useCartStore } from '@/store/cartStore';
+import {
+  getBrandCategories,
+  getBrandDishes,
+  matchesBrandCategory,
+} from '@/data/brandMenus';
+import { BRAND_META } from '@/constants/brandThemes';
+import { BrandId, CategoryId } from '@/types/menu';
+import { Palette, Typography, Spacing, BorderRadius, Shadows } from '@/constants/theme';
+import { useBrandCart } from '@/store/cartStore';
+import { useBrandStore } from '@/store/brandStore';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useDietStore, useAppTheme } from '@/store/dietStore';
 
 export default function HomeScreen() {
   const router = useRouter();
   const theme = useAppTheme();
+  const activeBrand = useBrandStore((state) => state.activeBrand);
   const isVegOnly = useDietStore((state) => state.isVegOnly);
   const setVegOnly = useDietStore((state) => state.setVegOnly);
 
@@ -34,52 +41,129 @@ export default function HomeScreen() {
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const cartItemCount = useCartStore((state) => state.getItemCount());
-  const cartGrandTotal = useCartStore((state) => state.getGrandTotal());
+  const { itemCount: cartItemCount, grandTotal: cartGrandTotal } = useBrandCart();
+  const brandMeta = BRAND_META[activeBrand];
+  const hydrateBrand = useCatalogStore((s) => s.hydrateBrand);
+  const storeDishes = useCatalogStore((s) => s.brands[activeBrand]?.dishes);
 
-  const onRefresh = () => {
+  const brandCategories = useMemo(() => getBrandCategories(activeBrand), [activeBrand]);
+  const brandDishes = useMemo(
+    () => (storeDishes && storeDishes.length > 0 ? storeDishes : getBrandDishes(activeBrand)),
+    [activeBrand, storeDishes]
+  );
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 800);
+    try {
+      await hydrateBrand(activeBrand, true);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  // Filtered dishes for current selected category & veg state
+  const handleBrandChange = (_brand: BrandId) => {
+    setSelectedCategory('all');
+  };
+
+  // Filtered dishes for current brand, selected category & veg state
   const filteredDishes = useMemo(() => {
-    return allDishes.filter((dish) => {
-      // Veg toggle enforcement
+    return brandDishes.filter((dish) => {
       if (isVegOnly && !dish.isVeg) return false;
-
-      // Category match
-      if (selectedCategory === 'biryani' && dish.category !== 'Biryani') return false;
-      if (selectedCategory === 'kebabs' && dish.category !== 'Kebabs') return false;
-      if (selectedCategory === 'curries' && dish.category !== 'Curries') return false;
-      if (selectedCategory === 'tikkas' && dish.category !== 'Tikkas') return false;
-      if (selectedCategory === 'combos' && dish.category !== 'Combos') return false;
-      if (selectedCategory === 'rolls-breads' && dish.category !== 'Rolls & Breads') return false;
-      if (selectedCategory === 'veg' && !dish.isVeg) return false;
-      if (selectedCategory === 'non-veg' && dish.isVeg) return false;
-
-      return true;
+      return matchesBrandCategory(dish, selectedCategory);
     });
-  }, [selectedCategory, isVegOnly]);
+  }, [brandDishes, selectedCategory, isVegOnly]);
 
-  // Special curated collections (respecting active veg mode)
+  // Curated collections per brand
   const bestsellerDishes = useMemo(() => {
-    return allDishes.filter((d) => (isVegOnly ? d.isVeg : true) && d.isBestseller).slice(0, 8);
-  }, [isVegOnly]);
-
-  const signatureBiryaniDishes = useMemo(() => {
-    return allDishes
-      .filter((d) => d.category === 'Biryani' && (isVegOnly ? d.isVeg : true))
+    return brandDishes
+      .filter((d) => (isVegOnly ? d.isVeg : true) && d.isBestseller)
       .slice(0, 8);
-  }, [isVegOnly]);
+  }, [brandDishes, isVegOnly]);
 
-  const royalKebabDishes = useMemo(() => {
-    return allDishes.filter((d) => d.category === 'Kebabs' && (isVegOnly ? d.isVeg : true));
-  }, [isVegOnly]);
+  const primaryCollection = useMemo(() => {
+    if (activeBrand === 'crave-it') {
+      return {
+        title: isVegOnly ? 'Veg Biryani & Thali Hits' : 'Crave It Top Kitchens',
+        subtitle: 'Nawabi Dastarkhwan, Pizza Pagal & Momo Mohalla',
+        targetCat: 'biryani' as CategoryId,
+        dishes: brandDishes
+          .filter(
+            (d) =>
+              (isVegOnly ? d.isVeg : true) &&
+              (d.category === 'Biryani' || d.category === 'Pizza' || d.category === 'Thali')
+          )
+          .slice(0, 8),
+      };
+    }
+    if (activeBrand === 'bawaal') {
+      return {
+        title: isVegOnly ? 'Veg Tawa Kathi Rolls' : 'Garma-Garam Kathi Rolls',
+        subtitle: 'Flaky hand-tossed parathas & charcoal tikkas',
+        targetCat: 'rolls' as CategoryId,
+        dishes: brandDishes
+          .filter((d) => d.category === 'Rolls' && (isVegOnly ? d.isVeg : true))
+          .slice(0, 8),
+      };
+    }
+    return {
+      title: isVegOnly ? 'Handi Veg Dum Biryani' : 'Signature Dum Biryani',
+      subtitle: 'Slow cooked in dough-sealed earthen handis',
+      targetCat: 'biryani' as CategoryId,
+      dishes: brandDishes
+        .filter((d) => d.category === 'Biryani' && (isVegOnly ? d.isVeg : true))
+        .slice(0, 8),
+    };
+  }, [activeBrand, brandDishes, isVegOnly]);
+
+  const secondaryCollection = useMemo(() => {
+    if (activeBrand === 'crave-it') {
+      return {
+        title: isVegOnly ? 'Chaat, Dosa & Mithai' : 'Momos, Kebabs & Chaat',
+        subtitle: 'Steam Gang, Chatori Gali & Mithai Mafia',
+        targetCat: 'momos' as CategoryId,
+        dishes: brandDishes
+          .filter(
+            (d) =>
+              (isVegOnly ? d.isVeg : true) &&
+              (d.category === 'Momos' ||
+                d.category === 'Chaat' ||
+                d.category === 'Kebabs' ||
+                d.category === 'Desserts')
+          )
+          .slice(0, 8),
+      };
+    }
+    if (activeBrand === 'bawaal') {
+      return {
+        title: isVegOnly ? 'Steamed & Tandoori Veg Momos' : 'Himalayan Momos & Wok',
+        subtitle: 'Bamboo-steamed, crispy & charcoal tandoori',
+        targetCat: 'momos' as CategoryId,
+        dishes: brandDishes
+          .filter(
+            (d) =>
+              (isVegOnly ? d.isVeg : true) &&
+              (d.category === 'Momos' || d.category === 'Chinese')
+          )
+          .slice(0, 8),
+      };
+    }
+    return {
+      title: isVegOnly ? 'Shahi Veg Kebabs' : 'Royal Awadhi Kebabs',
+      subtitle: isVegOnly
+        ? 'Veg Galauti, Paneer Seekh & Shami Kebabs'
+        : 'Melt-in-mouth Galauti & clay-oven skewers',
+      targetCat: 'kebabs' as CategoryId,
+      dishes: brandDishes.filter(
+        (d) => d.category === 'Kebabs' && (isVegOnly ? d.isVeg : true)
+      ),
+    };
+  }, [activeBrand, brandDishes, isVegOnly]);
 
   const vegFavouriteDishes = useMemo(() => {
-    return allDishes.filter((d) => d.isVeg && (d.isBestseller || d.rating >= 4.8));
-  }, []);
+    return brandDishes
+      .filter((d) => d.isVeg && (d.isBestseller || d.rating >= 4.7))
+      .slice(0, 8);
+  }, [brandDishes]);
 
   const handleCategorySelect = (catId: CategoryId) => {
     setSelectedCategory(catId);
@@ -88,7 +172,6 @@ export default function HomeScreen() {
     } else if (catId === 'non-veg') {
       setVegOnly(false);
     }
-    // Navigate immediately to Explore menu with category selected so the items open!
     router.push({
       pathname: '/explore',
       params: { category: catId },
@@ -97,7 +180,7 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: theme.primary }]}
+      style={[styles.safeArea, { backgroundColor: theme.headerBg }]}
       edges={['top', 'left', 'right']}
     >
       <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -113,10 +196,11 @@ export default function HomeScreen() {
             />
           }
         >
-          {/* Top Header with Location, ETA, Cart, and Integrated Search + Veg Toggle (Scrollable with page) */}
+          {/* Top Header with Location, Fancy Loyalty Icon, Cart, Search & 3-Brand Tabs below Search */}
           <Header
             onLocationPress={() => setLocationModalVisible(true)}
             showSearchRow={true}
+            onBrandChange={handleBrandChange}
           />
 
           {/* Hero Promotional Banner Carousel */}
@@ -124,6 +208,10 @@ export default function HomeScreen() {
             onBannerCtaPress={(catTarget) => {
               if (catTarget) {
                 setSelectedCategory(catTarget as CategoryId);
+                router.push({
+                  pathname: '/explore',
+                  params: { category: catTarget },
+                } as any);
               } else {
                 router.push({
                   pathname: '/explore',
@@ -133,10 +221,16 @@ export default function HomeScreen() {
             }}
           />
 
-          {/* EXPLORE BY CUISINE Header */}
+          {/* Section: Categories */}
           <View style={styles.sectionHeaderRow}>
             <View>
-              <Text style={styles.sectionTitle}>EXPLORE BY CUISINE</Text>
+              <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
+                {activeBrand === 'crave-it'
+                  ? 'MOOD KYA HAI AAJ?'
+                  : activeBrand === 'bawaal'
+                  ? 'BAWAAL CATEGORIES'
+                  : 'EXPLORE BY CUISINE'}
+              </Text>
             </View>
           </View>
 
@@ -146,7 +240,7 @@ export default function HomeScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.categoryScroll}
           >
-            {categories.map((cat) => (
+            {brandCategories.map((cat) => (
               <CategoryPill
                 key={cat.id}
                 category={cat}
@@ -157,20 +251,30 @@ export default function HomeScreen() {
             ))}
           </ScrollView>
 
-          {/* Active Category Items Row (Shows items for the selected category right on Home!) */}
+          {/* Active Category Items Row */}
           {selectedCategory !== 'all' && filteredDishes.length > 0 && (
-            <View style={styles.categoryDishesSection}>
+            <View
+              style={[
+                styles.categoryDishesSection,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: theme.border,
+                  borderWidth: theme.cardBorderWidth,
+                },
+              ]}
+            >
               <View style={styles.categoryDishesHeader}>
                 <View>
-                  <Text style={styles.categoryDishesTitle}>
-                    {categories.find((c) => c.id === selectedCategory)?.name || 'Category'} Specialities
+                  <Text style={[styles.categoryDishesTitle, { color: theme.textPrimary }]}>
+                    {brandCategories.find((c) => c.id === selectedCategory)?.name || 'Category'}{' '}
+                    Specialities
                   </Text>
-                  <Text style={styles.categoryDishesSubtitle}>
+                  <Text style={[styles.categoryDishesSubtitle, { color: theme.textSecondary }]}>
                     {filteredDishes.length} authentic dishes ready to order
                   </Text>
                 </View>
                 <TouchableOpacity
-                  style={[styles.categoryDishesBtn, { backgroundColor: theme.primaryLight }]}
+                  style={[styles.categoryDishesBtn, { backgroundColor: theme.primarySoft }]}
                   onPress={() =>
                     router.push({
                       pathname: '/explore',
@@ -179,7 +283,7 @@ export default function HomeScreen() {
                   }
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.categoryDishesBtnText, { color: theme.primary }]}>
+                  <Text style={[styles.categoryDishesBtnText, { color: theme.textPrimary }]}>
                     Open All ({filteredDishes.length}) →
                   </Text>
                 </TouchableOpacity>
@@ -199,134 +303,183 @@ export default function HomeScreen() {
             </View>
           )}
 
-
           {/* Section: Bestsellers */}
-          <View style={styles.collectionSection}>
-            <View style={styles.collectionHeader}>
-              <View>
-                <View style={styles.titleWithIcon}>
-                  
-                  <Text style={styles.collectionTitle}>
-                    {isVegOnly ? 'Veg Royal Bestsellers' : 'Royal Bestsellers'}
-                  </Text>
-                </View>
-                <Text style={styles.collectionSubtitle}>Most loved dishes by Lucknow foodies</Text>
-              </View>
-              <TouchableOpacity
-                onPress={() =>
-                  router.push({
-                    pathname: '/explore',
-                    params: { category: 'all' },
-                  } as any)
-                }
-              >
-                <Text style={[styles.seeAllText, { color: theme.primary }]}>See all</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cardScroll}
-            >
-              {bestsellerDishes.map((dish) => (
-                <View key={dish.id} style={styles.cardWrapper}>
-                  <FoodCardVertical dish={dish} width={175} />
-                </View>
-              ))}
-            </ScrollView>
-          </View>
-
-          {/* Section: Signature Biryani Collection */}
-          <View style={styles.collectionSection}>
-            <View style={styles.collectionHeader}>
-              <View>
-                <View style={styles.titleWithIcon}>
-                  <Text style={styles.collectionTitle}>
-                    {isVegOnly ? 'Handi Veg Dum Biryani' : 'Signature Dum Biryani'}
-                  </Text>
-                </View>
-                <Text style={styles.collectionSubtitle}>
-                  Slow cooked in dough-sealed earthen handis
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  setSelectedCategory('biryani');
-                  router.push({
-                    pathname: '/explore',
-                    params: { category: 'biryani' },
-                  } as any);
-                }}
-              >
-                <Text style={[styles.seeAllText, { color: theme.primary }]}>See all</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cardScroll}
-            >
-              {signatureBiryaniDishes.map((dish) => (
-                <View key={dish.id} style={styles.cardWrapper}>
-                  <FoodCardVertical dish={dish} width={175} />
-                </View>
-              ))}
-            </ScrollView>
-          </View>
-
-          {/* Section: Royal Kebabs Collection */}
-          <View style={styles.collectionSection}>
-            <View style={styles.collectionHeader}>
-              <View>
-                <View style={styles.titleWithIcon}>
-                  <Text style={styles.collectionTitle}>
-                    {isVegOnly ? 'Shahi Veg Kebabs' : 'Royal Awadhi Kebabs'}
-                  </Text>
-                </View>
-                <Text style={styles.collectionSubtitle}>
-                  {isVegOnly
-                    ? 'Veg Galauti, Paneer Seekh & Shami Kebabs'
-                    : 'Melt-in-mouth Galauti & clay-oven skewers'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  setSelectedCategory('kebabs');
-                  router.push({
-                    pathname: '/explore',
-                    params: { category: 'kebabs' },
-                  } as any);
-                }}
-              >
-                <Text style={[styles.seeAllText, { color: theme.primary }]}>See all</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cardScroll}
-            >
-              {royalKebabDishes.map((dish) => (
-                <View key={dish.id} style={styles.cardWrapper}>
-                  <FoodCardVertical dish={dish} width={175} />
-                </View>
-              ))}
-            </ScrollView>
-          </View>
-
-          {/* Section: Vegetarian Delights (only shown in All/Non-Veg mode as dedicated spotlight) */}
-          {!isVegOnly && (
+          {bestsellerDishes.length > 0 && (
             <View style={styles.collectionSection}>
               <View style={styles.collectionHeader}>
                 <View>
                   <View style={styles.titleWithIcon}>
-          
-                    <Text style={styles.collectionTitle}>Shahi Vegetarian Favourites</Text>
+                    <Text style={[styles.collectionTitle, { color: theme.textPrimary }]}>
+                      {activeBrand === 'crave-it'
+                        ? isVegOnly
+                          ? 'Veg Crave Bestsellers'
+                          : 'Aaj Ke Crave Bestsellers'
+                        : activeBrand === 'bawaal'
+                        ? isVegOnly
+                          ? 'Veg Bawaal Hits'
+                          : 'Bawaal Kitchen Bestsellers'
+                        : isVegOnly
+                        ? 'Veg Royal Bestsellers'
+                        : 'Royal Bestsellers'}
+                    </Text>
                   </View>
-                  <Text style={styles.collectionSubtitle}>Paneer butter masala, chaap & rich dals</Text>
+                  <Text style={[styles.collectionSubtitle, { color: theme.textSecondary }]}>
+                    {brandMeta.subtitle}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() =>
+                    router.push({
+                      pathname: '/explore',
+                      params: { category: 'all' },
+                    } as any)
+                  }
+                >
+                  <Text
+                    style={[
+                      styles.seeAllText,
+                      {
+                        color:
+                          activeBrand === 'crave-it' ? theme.textPrimary : theme.primary,
+                      },
+                    ]}
+                  >
+                    See all
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.cardScroll}
+              >
+                {bestsellerDishes.map((dish) => (
+                  <View key={dish.id} style={styles.cardWrapper}>
+                    <FoodCardVertical dish={dish} width={175} />
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* Section: Primary Brand Collection */}
+          {primaryCollection.dishes.length > 0 && (
+            <View style={styles.collectionSection}>
+              <View style={styles.collectionHeader}>
+                <View>
+                  <View style={styles.titleWithIcon}>
+                    <Text style={[styles.collectionTitle, { color: theme.textPrimary }]}>
+                      {primaryCollection.title}
+                    </Text>
+                  </View>
+                  <Text style={[styles.collectionSubtitle, { color: theme.textSecondary }]}>
+                    {primaryCollection.subtitle}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedCategory(primaryCollection.targetCat);
+                    router.push({
+                      pathname: '/explore',
+                      params: { category: primaryCollection.targetCat },
+                    } as any);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.seeAllText,
+                      {
+                        color:
+                          activeBrand === 'crave-it' ? theme.textPrimary : theme.primary,
+                      },
+                    ]}
+                  >
+                    See all
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.cardScroll}
+              >
+                {primaryCollection.dishes.map((dish) => (
+                  <View key={dish.id} style={styles.cardWrapper}>
+                    <FoodCardVertical dish={dish} width={175} />
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* Section: Secondary Brand Collection */}
+          {secondaryCollection.dishes.length > 0 && (
+            <View style={styles.collectionSection}>
+              <View style={styles.collectionHeader}>
+                <View>
+                  <View style={styles.titleWithIcon}>
+                    <Text style={[styles.collectionTitle, { color: theme.textPrimary }]}>
+                      {secondaryCollection.title}
+                    </Text>
+                  </View>
+                  <Text style={[styles.collectionSubtitle, { color: theme.textSecondary }]}>
+                    {secondaryCollection.subtitle}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedCategory(secondaryCollection.targetCat);
+                    router.push({
+                      pathname: '/explore',
+                      params: { category: secondaryCollection.targetCat },
+                    } as any);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.seeAllText,
+                      {
+                        color:
+                          activeBrand === 'crave-it' ? theme.textPrimary : theme.primary,
+                      },
+                    ]}
+                  >
+                    See all
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.cardScroll}
+              >
+                {secondaryCollection.dishes.map((dish) => (
+                  <View key={dish.id} style={styles.cardWrapper}>
+                    <FoodCardVertical dish={dish} width={175} />
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* Section: Veg Delights */}
+          {!isVegOnly && vegFavouriteDishes.length > 0 && (
+            <View style={styles.collectionSection}>
+              <View style={styles.collectionHeader}>
+                <View>
+                  <View style={styles.titleWithIcon}>
+                    <Text style={[styles.collectionTitle, { color: theme.textPrimary }]}>
+                      {activeBrand === 'tbh'
+                        ? 'Shahi Vegetarian Favourites'
+                        : 'Pure Veg Crowd Favourites'}
+                    </Text>
+                  </View>
+                  <Text style={[styles.collectionSubtitle, { color: theme.textSecondary }]}>
+                    Top-rated vegetarian specialities from {brandMeta.shortName}
+                  </Text>
                 </View>
                 <TouchableOpacity
                   onPress={() => {
@@ -337,7 +490,17 @@ export default function HomeScreen() {
                     } as any);
                   }}
                 >
-                  <Text style={[styles.seeAllText, { color: theme.primary }]}>See all</Text>
+                  <Text
+                    style={[
+                      styles.seeAllText,
+                      {
+                        color:
+                          activeBrand === 'crave-it' ? theme.textPrimary : theme.primary,
+                      },
+                    ]}
+                  >
+                    See all
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -355,18 +518,19 @@ export default function HomeScreen() {
             </View>
           )}
 
-          {/* Selected Category Dishes List */}
+          {/* Complete Brand Menu Vertical List */}
           <View style={styles.menuListHeader}>
             <View>
-              <Text style={styles.menuListTitle}>
+              <Text style={[styles.menuListTitle, { color: theme.textPrimary }]}>
                 {selectedCategory === 'all'
                   ? isVegOnly
-                    ? 'ALL VEGETARIAN DELICACIES'
-                    : 'COMPLETE ROYAL MENU'
+                    ? `ALL VEG ${brandMeta.shortName.toUpperCase()} MENU`
+                    : `COMPLETE ${brandMeta.shortName.toUpperCase()} MENU`
                   : `${selectedCategory.toUpperCase()} DELICACIES`}
               </Text>
-              <Text style={styles.menuListSubtitle}>
-                Showing {filteredDishes.length} authentic {isVegOnly ? 'veg ' : ''}dishes
+              <Text style={[styles.menuListSubtitle, { color: theme.textSecondary }]}>
+                Showing {filteredDishes.length} {isVegOnly ? 'veg ' : ''}dishes on{' '}
+                {brandMeta.name}
               </Text>
             </View>
 
@@ -375,22 +539,39 @@ export default function HomeScreen() {
                 onPress={() => setSelectedCategory('all')}
                 style={styles.clearCatBtn}
               >
-                <Text style={[styles.clearCatText, { color: theme.primary }]}>Show All</Text>
+                <Text
+                  style={[
+                    styles.clearCatText,
+                    {
+                      color:
+                        activeBrand === 'crave-it' ? theme.textPrimary : theme.primary,
+                    },
+                  ]}
+                >
+                  Show All
+                </Text>
               </TouchableOpacity>
             )}
           </View>
 
-          <View style={styles.verticalListContainer}>
+          <View
+            style={[
+              styles.verticalListContainer,
+              {
+                backgroundColor: theme.card,
+                borderTopColor: theme.divider,
+              },
+            ]}
+          >
             {filteredDishes.map((dish) => (
               <FoodCardHorizontal key={dish.id} dish={dish} />
             ))}
           </View>
 
-          {/* Bottom spacing for floating cart bar and bottom tab bar */}
           <View style={{ height: cartItemCount > 0 ? 120 : 90 }} />
         </ScrollView>
 
-        {/* Floating Cart Bar (Swiggy / Blinkit style) */}
+        {/* Brand-Specific Floating Cart Bar */}
         {cartItemCount > 0 && (
           <View style={[styles.floatingCartBar, { backgroundColor: theme.floatingBarBg }]}>
             <View style={styles.cartBarLeft}>
@@ -398,8 +579,9 @@ export default function HomeScreen() {
                 <Ionicons name="bag-handle" size={18} color="#FFFFFF" />
               </View>
               <View>
-                <Text style={styles.cartBarCount}>
-                  {cartItemCount} {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
+                <Text style={[styles.cartBarCount, { color: theme.primaryLight }]}>
+                  {brandMeta.shortName.toUpperCase()} • {cartItemCount}{' '}
+                  {cartItemCount === 1 ? 'ITEM' : 'ITEMS'}
                 </Text>
                 <Text style={styles.cartBarTotal}>₹{cartGrandTotal} plus taxes</Text>
               </View>
@@ -410,8 +592,14 @@ export default function HomeScreen() {
               onPress={() => router.push('/cart' as any)}
               activeOpacity={0.85}
             >
-              <Text style={styles.cartBarCtaText}>View Cart</Text>
-              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+              <Text style={[styles.cartBarCtaText, { color: theme.floatingBarCtaText }]}>
+                View Cart
+              </Text>
+              <Ionicons
+                name="arrow-forward"
+                size={16}
+                color={theme.floatingBarCtaText}
+              />
             </TouchableOpacity>
           </View>
         )}
@@ -433,67 +621,24 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  stickyHeaderWrap: {
-    zIndex: 10,
-    elevation: 4,
-  },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
     paddingBottom: 110,
   },
-  vegModeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E8F5E9',
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#C8E6C9',
-    gap: 8,
-  },
-  vegDotSmall: {
-    width: 12,
-    height: 12,
-    borderWidth: 1.5,
-    borderColor: '#1B7A38',
-    borderRadius: 2,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-  },
-  vegInnerDotSmall: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: '#1B7A38',
-  },
-  vegModeBannerText: {
-    fontSize: 11.5,
-    fontWeight: Typography.weights.bold,
-    color: '#1B5E20',
-    flex: 1,
-  },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
     paddingHorizontal: Spacing.lg,
-    marginTop: 18,
+    marginTop: 14,
     marginBottom: 8,
   },
   sectionTitle: {
     fontSize: 11,
     fontWeight: Typography.weights.extraBold,
-    color: Palette.textSecondary,
     letterSpacing: 0.8,
-  },
-  sectionSubtitle: {
-    fontSize: Typography.sizes.sm,
-    fontWeight: Typography.weights.bold,
-    color: Palette.textPrimary,
-    marginTop: 2,
   },
   seeAllText: {
     fontSize: Typography.sizes.xs,
@@ -522,11 +667,9 @@ const styles = StyleSheet.create({
   collectionTitle: {
     fontSize: Typography.sizes.md,
     fontWeight: Typography.weights.bold,
-    color: Palette.textPrimary,
   },
   collectionSubtitle: {
     fontSize: 11,
-    color: Palette.textSecondary,
     marginTop: 2,
   },
   cardScroll: {
@@ -547,11 +690,9 @@ const styles = StyleSheet.create({
   menuListTitle: {
     fontSize: Typography.sizes.md,
     fontWeight: Typography.weights.bold,
-    color: Palette.textPrimary,
   },
   menuListSubtitle: {
     fontSize: 11,
-    color: Palette.textSecondary,
     marginTop: 2,
   },
   clearCatBtn: {
@@ -563,9 +704,7 @@ const styles = StyleSheet.create({
     fontWeight: Typography.weights.bold,
   },
   verticalListContainer: {
-    backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F0E5E9',
   },
   floatingCartBar: {
     position: 'absolute',
@@ -594,7 +733,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cartBarCount: {
-    color: Palette.primaryLight,
     fontSize: 10,
     fontWeight: Typography.weights.extraBold,
     letterSpacing: 0.5,
@@ -613,19 +751,15 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   cartBarCtaText: {
-    color: '#FFFFFF',
     fontSize: Typography.sizes.sm,
     fontWeight: Typography.weights.bold,
   },
   categoryDishesSection: {
     marginTop: 14,
     marginBottom: 6,
-    backgroundColor: '#FFFFFF',
     paddingVertical: 14,
     borderRadius: BorderRadius.lg,
     marginHorizontal: Spacing.md,
-    borderWidth: 1,
-    borderColor: '#F0E5E9',
     ...Shadows.sm,
   },
   categoryDishesHeader: {
@@ -638,11 +772,9 @@ const styles = StyleSheet.create({
   categoryDishesTitle: {
     fontSize: Typography.sizes.base,
     fontWeight: Typography.weights.bold,
-    color: Palette.textPrimary,
   },
   categoryDishesSubtitle: {
     fontSize: Typography.sizes.xs,
-    color: Palette.textSecondary,
     marginTop: 1,
   },
   categoryDishesBtn: {
